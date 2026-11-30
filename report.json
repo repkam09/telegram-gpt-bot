@@ -1,0 +1,301 @@
+{
+  "generatedAt": "2026-11-30T22:45:24.006Z",
+  "commit": "e6a8ca74139825e334713402a25aa4c2d47c77ac",
+  "node": "v26.13.1",
+  "npm": "11.20.0",
+  "npmrc": {
+    "min-release-age": "7",
+    "strict-allow-scripts": "true",
+    "allow-git": "none",
+    "engine-strict": "true",
+    "audit-level": "moderate"
+  },
+  "outdated": [
+    {
+      "name": "@prisma/client",
+      "type": "dependencies",
+      "current": "6.19.3",
+      "wanted": "6.19.3",
+      "latest": "7.10.1",
+      "bump": "major",
+      "withinRange": false
+    },
+    {
+      "name": "googleapis",
+      "type": "dependencies",
+      "current": "189.0.0",
+      "wanted": "189.0.0",
+      "latest": "190.0.0",
+      "bump": "major",
+      "withinRange": false
+    },
+    {
+      "name": "node-telegram-bot-api",
+      "type": "dependencies",
+      "current": "1.2.0",
+      "wanted": "1.2.0",
+      "latest": "2.4.1",
+      "bump": "major",
+      "withinRange": false
+    },
+    {
+      "name": "prisma",
+      "type": "devDependencies",
+      "current": "6.19.3",
+      "wanted": "6.19.3",
+      "latest": "7.10.1",
+      "bump": "major",
+      "withinRange": false
+    },
+    {
+      "name": "typescript",
+      "type": "devDependencies",
+      "current": "6.0.3",
+      "wanted": "6.0.3",
+      "latest": "7.0.2",
+      "bump": "major",
+      "withinRange": false
+    },
+    {
+      "name": "@temporalio/client",
+      "type": "dependencies",
+      "current": "1.25.0",
+      "wanted": "1.26.0",
+      "latest": "1.26.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@temporalio/nyc-test-coverage",
+      "type": "devDependencies",
+      "current": "1.25.0",
+      "wanted": "1.25.0",
+      "latest": "1.26.0",
+      "bump": "minor",
+      "withinRange": false
+    },
+    {
+      "name": "@temporalio/testing",
+      "type": "devDependencies",
+      "current": "1.25.0",
+      "wanted": "1.26.0",
+      "latest": "1.26.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@temporalio/worker",
+      "type": "dependencies",
+      "current": "1.25.0",
+      "wanted": "1.26.0",
+      "latest": "1.26.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@temporalio/workflow",
+      "type": "dependencies",
+      "current": "1.25.0",
+      "wanted": "1.26.0",
+      "latest": "1.26.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@typescript-eslint/eslint-plugin",
+      "type": "devDependencies",
+      "current": "8.72.2",
+      "wanted": "8.74.0",
+      "latest": "8.74.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@typescript-eslint/parser",
+      "type": "devDependencies",
+      "current": "8.72.2",
+      "wanted": "8.74.0",
+      "latest": "8.74.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "eslint",
+      "type": "devDependencies",
+      "current": "10.14.0",
+      "wanted": "10.15.0",
+      "latest": "10.15.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "openai",
+      "type": "dependencies",
+      "current": "7.56.0",
+      "wanted": "7.63.0",
+      "latest": "7.63.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "puppeteer",
+      "type": "dependencies",
+      "current": "25.17.0",
+      "wanted": "25.18.1",
+      "latest": "25.18.1",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "ws",
+      "type": "dependencies",
+      "current": "8.22.2",
+      "wanted": "8.23.0",
+      "latest": "8.23.0",
+      "bump": "minor",
+      "withinRange": true
+    },
+    {
+      "name": "@supabase/supabase-js",
+      "type": "dependencies",
+      "current": "2.119.0",
+      "wanted": "2.119.2",
+      "latest": "2.119.2",
+      "bump": "patch",
+      "withinRange": true
+    },
+    {
+      "name": "@vitest/coverage-istanbul",
+      "type": "devDependencies",
+      "current": "5.1.0",
+      "wanted": "5.1.1",
+      "latest": "5.1.1",
+      "bump": "patch",
+      "withinRange": true
+    },
+    {
+      "name": "jsdom",
+      "type": "dependencies",
+      "current": "31.0.0",
+      "wanted": "31.0.1",
+      "latest": "31.0.1",
+      "bump": "patch",
+      "withinRange": true
+    },
+    {
+      "name": "vitest",
+      "type": "devDependencies",
+      "current": "5.1.0",
+      "wanted": "5.1.1",
+      "latest": "5.1.1",
+      "bump": "patch",
+      "withinRange": true
+    }
+  ],
+  "audit": {
+    "counts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 8,
+      "high": 4,
+      "critical": 0,
+      "total": 12
+    },
+    "vulnerabilities": [
+      {
+        "name": "@eslint/config-array",
+        "severity": "moderate",
+        "direct": false,
+        "range": "0.23.0 - 0.23.5",
+        "fixAvailable": true
+      },
+      {
+        "name": "@prisma/config",
+        "severity": "high",
+        "direct": false,
+        "range": ">=6.13.0-dev.1",
+        "fixAvailable": true
+      },
+      {
+        "name": "@typescript-eslint/eslint-plugin",
+        "severity": "moderate",
+        "direct": true,
+        "range": "6.16.0 - 8.72.2",
+        "fixAvailable": true
+      },
+      {
+        "name": "@typescript-eslint/parser",
+        "severity": "moderate",
+        "direct": true,
+        "range": "6.16.0 - 8.72.2",
+        "fixAvailable": true
+      },
+      {
+        "name": "@typescript-eslint/type-utils",
+        "severity": "moderate",
+        "direct": false,
+        "range": "6.16.0 - 8.72.2",
+        "fixAvailable": true
+      },
+      {
+        "name": "@typescript-eslint/typescript-estree",
+        "severity": "moderate",
+        "direct": false,
+        "range": "6.16.0 - 8.72.2",
+        "fixAvailable": true
+      },
+      {
+        "name": "@typescript-eslint/utils",
+        "severity": "moderate",
+        "direct": false,
+        "range": "6.16.0 - 8.72.2",
+        "fixAvailable": true
+      },
+      {
+        "name": "deepmerge-ts",
+        "severity": "high",
+        "direct": false,
+        "range": "<8.0.0",
+        "fixAvailable": true
+      },
+      {
+        "name": "effect",
+        "severity": "high",
+        "direct": false,
+        "range": "<=3.22.0",
+        "fixAvailable": true
+      },
+      {
+        "name": "eslint",
+        "severity": "moderate",
+        "direct": true,
+        "range": "10.0.0-alpha.0 - 10.14.0",
+        "fixAvailable": true
+      },
+      {
+        "name": "minimatch",
+        "severity": "moderate",
+        "direct": false,
+        "range": "7.0.0 - 11.0.0",
+        "fixAvailable": true
+      },
+      {
+        "name": "prisma",
+        "severity": "high",
+        "direct": true,
+        "range": "6.13.0-dev.1 - 7.10.0 || 7.11.0-dev.1 - 8.1.0-dev.4",
+        "fixAvailable": true
+      }
+    ]
+  },
+  "unusedDependencies": {
+    "unused": [],
+    "usedCount": 37,
+    "checked": 37
+  },
+  "notes": [
+    "unusedDependencies is a heuristic (static references, bins used by scripts/CI, @types and plugin conventions). Packages loaded in ways it cannot see (dynamic strings, runtime plugins) can appear here; confirm with the build and tests before removing.",
+    "outdated lists direct and transitive packages npm reports; entries with type \"transitive\" are only shown when npm lists them and usually need no action."
+  ],
+  "errors": []
+}
