@@ -106,7 +106,7 @@ export function chooseTier(signals: PromptSignals): { tier: PromptComplexity; st
 }
 
 export async function classifyPromptComplexity(input: ClassifyPromptInput): Promise<PromptComplexityResult> {
-    const decisionModel = Config.HENNOS_CLASSIFIER_DECISION_MODEL;
+    const decisionModel = Config.LITELLM_DECISION_MODEL;
     if (!decisionModel) {
         return resultFor("complex");
     }

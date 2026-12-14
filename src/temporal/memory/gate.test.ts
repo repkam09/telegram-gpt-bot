@@ -59,7 +59,7 @@ describe("runGate", () => {
         vi.stubGlobal("fetch", fetchMock);
         vi.stubEnv("LITELLM_BASE_URL", "https://litellm.example.com");
         vi.stubEnv("LITELLM_API_KEY", "sk-test");
-        vi.stubEnv("HENNOS_MEMORY_DECISION_MODEL", "jev");
+        vi.stubEnv("LITELLM_DECISION_MODEL", "jev");
     });
 
     afterEach(() => {
@@ -87,16 +87,6 @@ describe("runGate", () => {
         expect(body.questions.map((question: { name: string }) => question.name)).toEqual(MEMORY_GATE_QUESTIONS.map((question) => question.name));
     });
 
-    it("uses the classifier decision model when no memory decision model is set", async () => {
-        vi.stubEnv("HENNOS_MEMORY_DECISION_MODEL", "");
-        vi.stubEnv("HENNOS_CLASSIFIER_DECISION_MODEL", "classifier-model");
-        fetchMock.mockResolvedValue(answer({}));
-
-        await runGate([{ id: 1, role: "user", content: "hi" }]);
-
-        expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("classifier-model");
-    });
-
     it("throws when the API fails so the caller keeps the watermark", async () => {
         fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
 
@@ -104,7 +94,7 @@ describe("runGate", () => {
     });
 
     it("throws when no decision model is configured", async () => {
-        vi.stubEnv("HENNOS_MEMORY_DECISION_MODEL", "");
+        vi.stubEnv("LITELLM_DECISION_MODEL", "");
 
         await expect(runGate([{ id: 1, role: "user", content: "hi" }])).rejects.toThrow("No memory decision model");
         expect(fetchMock).not.toHaveBeenCalled();

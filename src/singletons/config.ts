@@ -72,11 +72,6 @@ export class Config {
         return process.env.HENNOS_MEMORY_SCHEDULE_TZ || "America/New_York";
     }
 
-    /** Decision model for the memory gate. Defaults to the classifier decision model; when neither is set the gate cannot run. */
-    static get HENNOS_MEMORY_DECISION_MODEL(): string | null {
-        return process.env.HENNOS_MEMORY_DECISION_MODEL || Config.HENNOS_CLASSIFIER_DECISION_MODEL;
-    }
-
     /** Max chats processed in parallel by the nightly memory run. */
     static get HENNOS_MEMORY_CONCURRENCY(): number {
         return positiveIntEnv("HENNOS_MEMORY_CONCURRENCY", 5);
@@ -184,12 +179,12 @@ export class Config {
      * Optional LiteLLM decision model (e.g. `jev`) that picks the model tier for each prompt through `/v1/decisions`.
      * When unset every prompt uses the high tier.
      */
-    static get HENNOS_CLASSIFIER_DECISION_MODEL(): string | null {
-        if (!process.env.HENNOS_CLASSIFIER_DECISION_MODEL) {
+    static get LITELLM_DECISION_MODEL(): string | null {
+        if (!process.env.LITELLM_DECISION_MODEL) {
             return null;
         }
 
-        return process.env.HENNOS_CLASSIFIER_DECISION_MODEL;
+        return process.env.LITELLM_DECISION_MODEL;
     }
 
     static get LITELLM_BYOK_ENABLED(): boolean {

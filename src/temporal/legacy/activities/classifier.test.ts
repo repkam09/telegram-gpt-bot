@@ -48,7 +48,7 @@ describe("classifyPromptComplexity", () => {
         resetClassifierState();
         fetchMock.mockReset();
         vi.stubGlobal("fetch", fetchMock);
-        vi.stubEnv("HENNOS_CLASSIFIER_DECISION_MODEL", "jev");
+        vi.stubEnv("LITELLM_DECISION_MODEL", "jev");
         vi.stubEnv("LITELLM_BASE_URL", "https://litellm.example.com/v1/");
         vi.stubEnv("LITELLM_API_KEY", "sk-test");
     });
@@ -76,7 +76,7 @@ describe("classifyPromptComplexity", () => {
     }
 
     it("always uses the high tier without calling anything when no decision model is configured", async () => {
-        vi.stubEnv("HENNOS_CLASSIFIER_DECISION_MODEL", "");
+        vi.stubEnv("LITELLM_DECISION_MODEL", "");
         await say("user", "hi");
 
         expect(await classify()).toEqual({ complexity: "complex", contextLimit: 100, useTools: true, modelTier: "high" });

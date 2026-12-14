@@ -11,8 +11,8 @@ export type MemoryChatList = {
 }
 
 export async function listChatsWithNewMessages(): Promise<MemoryChatList> {
-    if (!Config.HENNOS_MEMORY_DECISION_MODEL) {
-        Logger.warn("MemoryBatch", "No memory decision model configured (HENNOS_MEMORY_DECISION_MODEL or HENNOS_CLASSIFIER_DECISION_MODEL), skipping the memory run");
+    if (!Config.LITELLM_DECISION_MODEL) {
+        Logger.warn("MemoryBatch", "No memory decision model configured (LITELLM_DECISION_MODEL), skipping the memory run");
         return { chatIds: [], concurrency: Config.HENNOS_MEMORY_CONCURRENCY };
     }
 

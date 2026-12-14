@@ -9,7 +9,6 @@ describe("Config defaults", () => {
         expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
         expect(Config.HENNOS_MEMORY_SCHEDULE_CRON).toBe("0 4 * * *");
         expect(Config.HENNOS_MEMORY_SCHEDULE_TZ).toBe("America/New_York");
-        expect(Config.HENNOS_MEMORY_DECISION_MODEL).toBeNull();
         expect(Config.HENNOS_MEMORY_CONCURRENCY).toBe(5);
         expect(Config.HENNOS_MEMORY_BACKFILL_MESSAGES).toBe(200);
         expect(Config.HENNOS_MEMORY_CHUNK_MESSAGES).toBe(40);
@@ -45,14 +44,6 @@ describe("Config overrides", () => {
 
         vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "true");
         expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
-    });
-
-    it("memory decision model falls back to the classifier decision model", () => {
-        vi.stubEnv("HENNOS_CLASSIFIER_DECISION_MODEL", "jev");
-        expect(Config.HENNOS_MEMORY_DECISION_MODEL).toBe("jev");
-
-        vi.stubEnv("HENNOS_MEMORY_DECISION_MODEL", "other");
-        expect(Config.HENNOS_MEMORY_DECISION_MODEL).toBe("other");
     });
 
     it("rejects invalid memory batch sizes", () => {
@@ -110,9 +101,9 @@ describe("LiteLLM tier models", () => {
     });
 
     it("has no classifier decision model unless configured", () => {
-        expect(Config.HENNOS_CLASSIFIER_DECISION_MODEL).toBeNull();
+        expect(Config.LITELLM_DECISION_MODEL).toBeNull();
 
-        vi.stubEnv("HENNOS_CLASSIFIER_DECISION_MODEL", "jev");
-        expect(Config.HENNOS_CLASSIFIER_DECISION_MODEL).toBe("jev");
+        vi.stubEnv("LITELLM_DECISION_MODEL", "jev");
+        expect(Config.LITELLM_DECISION_MODEL).toBe("jev");
     });
 });

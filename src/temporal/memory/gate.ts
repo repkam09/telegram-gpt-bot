@@ -95,9 +95,9 @@ export function formatGateInput(messages: MemoryMessage[]): string {
  * the caller treats that as "stop this chat for tonight and keep the watermark".
  */
 export async function runGate(messages: MemoryMessage[]): Promise<MemoryGateDecision> {
-    const model = Config.HENNOS_MEMORY_DECISION_MODEL;
+    const model = Config.LITELLM_DECISION_MODEL;
     if (!model) {
-        throw new Error("No memory decision model configured (HENNOS_MEMORY_DECISION_MODEL or HENNOS_CLASSIFIER_DECISION_MODEL)");
+        throw new Error("No memory decision model configured (LITELLM_DECISION_MODEL)");
     }
 
     const probabilities = await decidePredicates(
