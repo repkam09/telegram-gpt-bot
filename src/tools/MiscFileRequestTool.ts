@@ -5,6 +5,8 @@ import { Logger } from "../singletons/logger";
 import { signalLegacyWorkflowAdminExternalContext } from "../temporal/legacy/interface";
 
 export class EbookRequest extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         if (!Config.JELLYSEER_API_KEY) {
             return false;
@@ -67,6 +69,8 @@ export class EbookRequest extends BaseTool {
 
 
 export class AudiobookRequest extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         if (!Config.JELLYSEER_API_KEY) {
             return false;

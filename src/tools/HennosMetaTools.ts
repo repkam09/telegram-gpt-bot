@@ -1,10 +1,12 @@
 import { Logger } from "../singletons/logger";
 import type { HennosTool } from "../provider";
-import { BaseTool, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
+import { BaseTool, TOOL_HTTP_TIMEOUT_MS, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
 import { Config } from "../singletons/config";
 import { signalLegacyWorkflowAdminExternalContext } from "../temporal/legacy/interface";
 
 export class MetaBugReport extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         if (Config.GITHUB_API_KEY) {
             return true;
@@ -68,6 +70,7 @@ async function createGitHubIssue(workflowId: string, title: string, report: stri
 
     const response = await fetch("https://api.github.com/repos/repkam09/telegram-gpt-bot/issues", {
         method: "POST",
+        signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
         headers: {
             "Authorization": `Bearer ${Config.GITHUB_API_KEY}`,
             "Accept": "application/vnd.github+json",
@@ -89,6 +92,8 @@ async function createGitHubIssue(workflowId: string, title: string, report: stri
 }
 
 export class MetaFeatureRequest extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         if (Config.GITHUB_API_KEY) {
             return true;
@@ -152,6 +157,7 @@ async function createGitHubFeatureRequest(workflowId: string, title: string, req
 
     const response = await fetch("https://api.github.com/repos/repkam09/telegram-gpt-bot/issues", {
         method: "POST",
+        signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
         headers: {
             "Authorization": `Bearer ${Config.GITHUB_API_KEY}`,
             "Accept": "application/vnd.github+json",
@@ -173,6 +179,8 @@ async function createGitHubFeatureRequest(workflowId: string, title: string, req
 }
 
 export class MetaFeedbackTool extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         return true;
     }

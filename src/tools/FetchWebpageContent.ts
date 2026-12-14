@@ -6,7 +6,8 @@ import type { HennosTool } from "../provider";
 import { Logger } from "../singletons/logger";
 import { Config } from "../singletons/config";
 import { resolveModelProvider } from "../provider";
-import { BaseTool, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
+import { BaseTool, HENNOS_USER_AGENT, TOOL_HTTP_TIMEOUT_MS, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
+import { assertPublicUrl, fetchPublicUrl, UnsafeUrlError } from "../common/network";
 
 export class FetchWebpageContent extends BaseTool {
     public static isEnabled(): boolean {
@@ -64,6 +65,11 @@ export class FetchWebpageContent extends BaseTool {
             Logger.warn(workflowId, `fetch_webpage_content could not answer the query from the page, returning page content instead. url=${args.url}`);
             return [truncateContent(content, Config.HENNOS_WEBPAGE_MAX_LENGTH), metadata];
         } catch (err: unknown) {
+            if (err instanceof UnsafeUrlError) {
+                Logger.warn(workflowId, `fetch_webpage_content refused url=${args.url}: ${err.message}`);
+                return [JSON.stringify({ error: `unable to fetch content from URL '${args.url}': ${err.message}` }), metadata];
+            }
+
             const error = err as Error;
             Logger.error(workflowId, `fetch_webpage_content error url=${args.url} error=${error.message}`, error);
             return [JSON.stringify({ error: `unable to fetch content from URL '${args.url}'` }), metadata];
@@ -91,6 +97,9 @@ export async function checkBrowserInstalled(): Promise<boolean> {
 }
 
 export async function fetchPageContent(workflowId: string, url: string): Promise<string> {
+    // Outside the try below: a URL that is not allowed must not fall back to a plain HTTP request either.
+    await assertPublicUrl(url);
+
     try {
         Logger.trace(workflowId, `fetchPageContent puppeteer: ${url}`);
         const browser = await puppeteer.launch({
@@ -98,43 +107,117 @@ export async function fetchPageContent(workflowId: string, url: string): Promise
             headless: true
         });
 
-        const page = await browser.newPage();
-        await page.setViewport({ width: 1920, height: 1080 });
-        await page.goto(url, { waitUntil: Config.PUPPETEER_WAIT_UNTIL, timeout: 60000 });
-
-        // Remove script/style/noise before serialization to reduce size.
-        await page.evaluate(() => {
-            const selectors = ["script", "style", "noscript", "iframe", "svg", "canvas", "footer", "header", "form", "nav", "aside"]; // broad removal
-            for (const sel of selectors) {
-                document.querySelectorAll(sel).forEach(el => el.remove());
-            }
-        });
-
-        const html = await page.content();
-
-        let article: string | null = null;
         try {
-            article = extractReadable(workflowId, html, url);
-        } catch (err: unknown) {
-            const e = err as Error;
-            Logger.debug(workflowId, `readability extraction failed. Error: ${e.message}`);
+            const page = await browser.newPage();
+            await page.setViewport({ width: 1920, height: 1080 });
+
+            // Every request the page makes (redirects, frames, scripts, XHR) goes through the same public-address check.
+            await page.setRequestInterception(true);
+            const allowedHosts = new Map<string, Promise<boolean>>();
+            let blockedNavigation: string | null = null;
+            page.on("request", (request) => {
+                if (request.isInterceptResolutionHandled()) {
+                    return;
+                }
+
+                isRequestAllowed(request.url(), allowedHosts).then((allowed) => {
+                    if (allowed) {
+                        return request.continue();
+                    }
+
+                    Logger.warn(workflowId, `fetch_webpage_content blocked a request to a non-public address: ${request.url()}`);
+                    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+                        blockedNavigation = request.url();
+                    }
+                    return request.abort("blockedbyclient");
+                }).catch((err: unknown) => {
+                    Logger.debug(workflowId, `fetch_webpage_content request interception error: ${err}`);
+                });
+            });
+
+            await page.goto(url, { waitUntil: Config.PUPPETEER_WAIT_UNTIL, timeout: 60000 }).catch((err: unknown) => {
+                // A blocked redirect can surface as a navigation error; report it as the block it is.
+                if (!blockedNavigation) {
+                    throw err;
+                }
+            });
+
+            // Otherwise Chrome shows its own error page, which must not be returned as the page content.
+            if (blockedNavigation) {
+                throw new UnsafeUrlError(`The page redirected to '${blockedNavigation}', which is not a public address`);
+            }
+
+            // Remove script/style/noise before serialization to reduce size.
+            await page.evaluate(() => {
+                const selectors = ["script", "style", "noscript", "iframe", "svg", "canvas", "footer", "header", "form", "nav", "aside"]; // broad removal
+                for (const sel of selectors) {
+                    document.querySelectorAll(sel).forEach(el => el.remove());
+                }
+            });
+
+            const html = await page.content();
+
+            let article: string | null = null;
+            try {
+                article = extractReadable(workflowId, html, url);
+            } catch (err: unknown) {
+                const e = err as Error;
+                Logger.debug(workflowId, `readability extraction failed. Error: ${e.message}`);
+            }
+
+            return article || html;
+        } finally {
+            await browser.close();
+        }
+    } catch (err: unknown) {
+        if (err instanceof UnsafeUrlError) {
+            throw err;
         }
 
-        await page.close();
-        await browser.close();
-
-        return article || html;
-    } catch (err: unknown) {
         const error = err as Error;
         Logger.error(workflowId, `fetchPageContent error url=${url} error=${error.message}`, error);
+        const fallback = await fetchPageText(url);
         try {
-            const fallback = await BaseTool.fetchTextData(url);
-            const extracted = extractReadable(workflowId, fallback, url) || fallback;
-            return extracted;
+            return extractReadable(workflowId, fallback, url) || fallback;
         } catch {
-            return BaseTool.fetchTextData(url);
+            return fallback;
         }
     }
+}
+
+async function fetchPageText(url: string): Promise<string> {
+    const response = await fetchPublicUrl(url, {
+        headers: { "User-Agent": HENNOS_USER_AGENT },
+        signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+        throw new Error(`HTTP request failed with status ${response.status}`);
+    }
+
+    return response.text();
+}
+
+// Inline data and blob URLs never leave the browser; anything else must be http(s) to a public address.
+// Results are cached per origin for the lifetime of one page load.
+async function isRequestAllowed(raw: string, cache: Map<string, Promise<boolean>>): Promise<boolean> {
+    if (raw.startsWith("data:") || raw.startsWith("blob:")) {
+        return true;
+    }
+
+    let key: string;
+    try {
+        const parsed = new URL(raw);
+        key = `${parsed.protocol}//${parsed.host}`;
+    } catch {
+        return false;
+    }
+
+    if (!cache.has(key)) {
+        cache.set(key, assertPublicUrl(raw).then(() => true, () => false));
+    }
+
+    return cache.get(key)!;
 }
 
 // Extract main article content similar to Firefox Reader Mode. Returns plain text with title and byline.

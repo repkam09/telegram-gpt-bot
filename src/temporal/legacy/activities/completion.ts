@@ -7,7 +7,7 @@ import { availableTools } from "../tools";
 import { lastActiveDateString, temporalGrounding } from "../../../common/grounding";
 import { parseWorkflowId } from "../interface";
 import { Database } from "../../../database";
-import { encoding_for_model } from "tiktoken";
+import { encoding_for_model, Tiktoken } from "tiktoken";
 import { withActivityHeartbeat } from "../../heartbeat";
 import { PromptComplexityResult } from "./classifier";
 import { Config } from "../../../singletons/config";
@@ -70,14 +70,14 @@ async function _legacyCompletion(input: LegacyCompletionInput,
         ...input.context,
     ];
 
+    // getSizedChatContext trims `complete` in place and returns it, so `conversation` is the history actually sent.
     const systemTokenCount = getChatContextTokenCount([{ role: "system", content: systemPrompt }]);
     const conversationTokenCount = getChatContextTokenCount(conversation);
-    const contextTokenCount = getChatContextTokenCount(complete);
 
-    Logger.debug(workflowId, `Token counts - system: ${systemTokenCount}, conversation: ${conversationTokenCount}, context: ${contextTokenCount}, total: ${systemTokenCount + conversationTokenCount + contextTokenCount}, model limit: ${model.limit()}`);
+    Logger.debug(workflowId, `Token counts - system: ${systemTokenCount}, conversation: ${conversationTokenCount}, total: ${systemTokenCount + conversationTokenCount}, model limit: ${model.limit()}`);
 
-    if ((systemTokenCount + conversationTokenCount + contextTokenCount) > model.limit()) {
-        Logger.warn(workflowId, `Total token count for system (${systemTokenCount}), prompt (${conversationTokenCount}) and context (${contextTokenCount}) exceeds model limit (${model.limit()}).`);
+    if ((systemTokenCount + conversationTokenCount) > model.limit()) {
+        Logger.warn(workflowId, `Total token count for system (${systemTokenCount}) and conversation (${conversationTokenCount}) exceeds model limit (${model.limit()}).`);
     }
 
     const response = await model.completion(workflowId, prompt, input.iterations, tools ? tools.map((tool) => tool.definition()) : []);
@@ -97,7 +97,8 @@ async function _legacyCompletion(input: LegacyCompletionInput,
             payload: response.payload.map((payload) => ({
                 name: payload.name,
                 id: payload.id,
-                input: payload.input
+                input: payload.input,
+                idempotent: tools?.find((tool) => tool.definition().function.name === payload.name)?.idempotent ?? true,
             }))
         };
     }
@@ -203,9 +204,13 @@ async function getChatContext(workflowId: string, limit: number = 100): Promise<
     return messages.reverse();
 }
 
-async function getSizedChatContext(workflowId: string, system: CompletionContextEntry[], prompt: CompletionContextEntry[], limit: number): Promise<CompletionContextEntry[]> {
+/** Drops the oldest messages from `prompt` (in place) until it fits in `limit` together with the system prompt. */
+export async function getSizedChatContext(workflowId: string, system: CompletionContextEntry[], prompt: CompletionContextEntry[], limit: number): Promise<CompletionContextEntry[]> {
     const systemPromptTokens = getChatContextTokenCount(system);
-    let totalTokens = getChatContextTokenCount(prompt) + systemPromptTokens;
+
+    // Count each message once and subtract as messages are dropped, instead of re-encoding the whole prompt each time.
+    const counts = prompt.map(getEntryTokenCount);
+    let totalTokens = counts.reduce((acc, count) => acc + count, 0) + systemPromptTokens;
     while (totalTokens > limit) {
         if (prompt.length === 0) {
             Logger.warn(workflowId, "Chat context cleanup failed, unable to remove enough tokens to create a valid request.");
@@ -213,35 +218,39 @@ async function getSizedChatContext(workflowId: string, system: CompletionContext
         }
 
         prompt.shift();
-        totalTokens = getChatContextTokenCount(prompt) + systemPromptTokens;
+        totalTokens -= counts.shift()!;
     }
 
     Logger.debug(workflowId, `getSizedChatContext set total tokens to ${totalTokens}`);
     return prompt;
 }
 
-function getChatContextTokenCount(context: CompletionContextEntry[]): number {
-    const encoder = encoding_for_model("gpt-4o-mini");
-    const total = context.reduce((acc: number, val: CompletionContextEntry) => {
-        if (val.role === "user" || val.role === "assistant" || val.role === "system") {
-            const textVal = val as CompletionContextTextEntry;
-            if (textVal.content) {
-                const tokens = encoder.encode(textVal.content).length;
-                return acc + tokens;
-            }
+// Creating an encoder loads the BPE ranks, so one is created on first use and kept for the life of the worker.
+let tokenEncoder: Tiktoken | undefined;
+function encoder(): Tiktoken {
+    if (!tokenEncoder) {
+        tokenEncoder = encoding_for_model("gpt-4o-mini");
+    }
+    return tokenEncoder;
+}
 
-            const imageVal = val as CompletionContextImageEntry;
-            if (imageVal.encoded) {
-                const tokens = 1028; // Estimated token count for an image
-                return acc + tokens;
-            }
+function getEntryTokenCount(val: CompletionContextEntry): number {
+    if (val.role === "user" || val.role === "assistant" || val.role === "system") {
+        const textVal = val as CompletionContextTextEntry;
+        if (textVal.content) {
+            return encoder().encode(textVal.content).length;
         }
-        return acc;
 
-    }, 0);
+        const imageVal = val as CompletionContextImageEntry;
+        if (imageVal.encoded) {
+            return 1028; // Estimated token count for an image
+        }
+    }
+    return 0;
+}
 
-    encoder.free();
-    return total;
+function getChatContextTokenCount(context: CompletionContextEntry[]): number {
+    return context.reduce((acc: number, val: CompletionContextEntry) => acc + getEntryTokenCount(val), 0);
 }
 
 export async function loadCompletionContextImage(image: CompletionContextImage): Promise<CompletionContextEncodedImage | null> {
