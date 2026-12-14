@@ -39,6 +39,8 @@ All live in [src/temporal/](src/temporal/). Workflows are exported from [src/tem
 - Workflow ID is a JSON string: `{"platform": "...", "chatId": "...", "type": "legacy"}`. Build it with `createWorkflowId(platform, chatId)` in [interface.ts](src/temporal/legacy/interface.ts). **`chatId` must be numeric** (it is stored in `Messages.chatId`), and `parseWorkflowId` throws otherwise. `AgentResponseHandler` and tools recover the platform/chat by parsing this ID, so its shape is load-bearing.
 - Clients use the helpers in `interface.ts`: `signalLegacyWorkflowMessage` (signalWithStart, triggers a reply), `signalLegacyWorkflowExternalContext` / `signalLegacyWorkflowImageMessage` (write to the `Messages` table only, no reply), `signalLegacyWorkflowAdminExternalContext` (target `TELEGRAM_BOT_ADMIN`).
 - Loop: persist pending user messages → `classifyPromptComplexity` (picks the model tier; see below) → `legacyCompletion` → either broadcast/persist the answer, or run each requested tool with `legacyAction` in parallel and iterate. Conversation history is read from the `Messages` table, not held in workflow state; only tool call/response entries are kept in the workflow.
+- Messages that arrive while tools are running are not persisted until that turn has its answer (behind `patched("defer-pending-during-tool-loop")`), so they never land in the history ahead of the tool calls; they start the next turn.
+- A tool that throws becomes an `Error executing tool <name>: <message>` tool result for the model rather than failing the workflow.
 - An unrecoverable error in the loop broadcasts a generic error message and rethrows (fails the workflow). The next signalWithStart starts a fresh run.
 
 ## Activity Proxy Pattern
@@ -58,7 +60,7 @@ const { legacyCompletion, legacyAction } = proxyActivities<typeof activities>({
 });
 ```
 
-The classifier uses 1 minute / 3 attempts. Long activities can be wrapped with `withActivityHeartbeat` ([src/temporal/heartbeat.ts](src/temporal/heartbeat.ts)).
+Calls to tools with `idempotent = false` go through a second `legacyAction` proxy with `maximumAttempts: 1`, so a timeout or failure is reported to the model instead of repeating the side effect. The classifier uses 1 minute / 3 attempts. Long activities can be wrapped with `withActivityHeartbeat` ([src/temporal/heartbeat.ts](src/temporal/heartbeat.ts)).
 
 ## LLM Provider Abstraction
 
@@ -89,6 +91,8 @@ export class MyTool extends BaseTool {
 }
 ```
 
+Tools with external side effects (filing an issue, placing a request, notifying the admin) set `static readonly idempotent = false` so the workflow runs them at most once. Outbound HTTP from tools should use `AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS)` (30s, from `BaseTool`), and any request to a URL the model chose must go through `assertPublicUrl`/`fetchPublicUrl` in [src/common/network.ts](src/common/network.ts), which refuse non-http(s) schemes and private, loopback and link-local addresses.
+
 Register it in `LegacyTools` in [src/temporal/legacy/tools.ts](src/temporal/legacy/tools.ts). `availableTools()` filters by `isEnabled()` on every call, and `processDefinedToolCalls` in [src/tools/tools.ts](src/tools/tools.ts) dispatches by tool name. There is a single list; no second registration is needed. Add a lazy getter to `Config` for any API key.
 
 Tools that need to notify the owner use `signalLegacyWorkflowAdminExternalContext`. The `memory` tool (`MemoryTool` + `tools/memory/MemoryFileStore.ts`) is a per-chat virtual `/memories` filesystem backed by the `MemoryFile` table. It is **not** registered for the chat model: memory is written only by the nightly extraction (see [Memory extraction](#memory-extraction)).
@@ -110,8 +114,8 @@ Memory writes happen only in a nightly batch, never in the live chat. Design and
 
 All clients live in [src/client/](src/client/); initialisation is gated by flags in [src/hennos.ts](src/hennos.ts).
 
-- **Telegram** (`telegram.ts` + `legacy/legacy.ts`): polling by default, webhook mode when `HENNOS_API_ENABLED` and `TELEGRAM_BOT_WEBHOOK_EXTERNAL` are set. `TelegramInstance` handles the whitelist (`User.whitelisted`, skipped in development mode) and delegates every message type to `TelegramLegacyInstance`, which handles **private chats only**. Commands are in `legacy/commands.ts`.
-- **REST/SSE API** (`api.ts`, `endpoints/`): Express on `HENNOS_API_PORT`. Routes: `/healthz`, Telegram webhook, `/legacy/conversation/:sessionId/{message,stream}`, `/hennos/realtime/sip` (OpenAI Realtime SIP voice calls, which do not use Temporal), plus Supabase login/auth when `HENNOS_SUPABASE_ENABLED`. The session ID must be numeric because it becomes the legacy `chatId`.
+- **Telegram** (`telegram.ts` + `legacy/legacy.ts`): polling by default, webhook mode when `HENNOS_API_ENABLED` and `TELEGRAM_BOT_WEBHOOK_EXTERNAL` are set. `TelegramInstance` handles the whitelist (`User.whitelisted`, skipped in development mode) and delegates every message type to `TelegramLegacyInstance`, which handles **private chats only**. Commands (`/help`, `/memory`, `/forget`, `/reset`) are in `legacy/commands.ts`; `/reset` and `/forget all` need a `confirm` argument. Replies are converted from Markdown to Telegram HTML and split on paragraph/code-fence boundaries by [telegramFormat.ts](src/client/telegramFormat.ts), falling back to plain text if Telegram rejects the markup.
+- **HTTP API** (`api.ts`, `endpoints/`): Express on `HENNOS_API_PORT`. Routes: `/healthz`, the Telegram webhook, and `/hennos/realtime/sip` (OpenAI Realtime SIP voice calls, which do not use Temporal). The SIP route reads the raw body and verifies OpenAI's webhook signature with `OPENAI_WEBHOOK_SECRET`; without the secret it rejects every request. There are no chat endpoints: chat IDs are not namespaced by platform, so an unauthenticated chat API would expose other platforms' conversations.
 - **CLI** (`cli.ts`, `npm run start:cli`): development mode only; uses platform `cli` and a fixed chatId of `0`.
 
 ### Response Handling
@@ -127,7 +131,7 @@ AgentResponseHandler.registerMessageListener(
 );
 ```
 
-Workflows call the `broadcastLegacyAgentMessage` activity, which parses the platform out of the workflow ID and calls that platform's listener. Registered platforms: `legacy` (Telegram), `webhook` (SSE streams), `cli`. A missing listener only logs a warning. **A new client must register listeners and use a matching platform string in its workflow IDs.** Listeners are in-memory, so they only work in the process that runs the activity.
+Workflows call the `broadcastLegacyAgentMessage` activity, which parses the platform out of the workflow ID and calls that platform's listener. Registered platforms: `legacy` (Telegram), `cli`. A missing listener only logs a warning. **A new client must register listeners and use a matching platform string in its workflow IDs.** Listeners are in-memory, so they only work in the process that runs the activity.
 
 ## Database Patterns
 
@@ -172,10 +176,11 @@ Key vars:
 - `LITELLM_BASE_URL`, `LITELLM_API_KEY`, `LITELLM_LLM` - LiteLLM proxy and the model (with context size) used for the high tier
 - `HENNOS_TOOL_DEPTH` - max tool-call iterations before the model is forced to answer
 - `HENNOS_{TELEGRAM,API,GMAIL,SUPABASE,MEMORY,MEMORY_EXTRACTION}_ENABLED` - feature flags (off unless exactly `"true"`)
-- `HENNOS_DEVELOPMENT_MODE` - skips the whitelist, enables CLI and static `public/` files
+- `HENNOS_DEVELOPMENT_MODE` - skips the whitelist, enables the CLI client
 - `TEMPORAL_HOST/PORT/NAMESPACE/TASK_QUEUE/API_KEY/USE_TLS` - Temporal connection (Temporal Cloud supported)
 - `TELEGRAM_BOT_KEY`, `TELEGRAM_BOT_ADMIN` - bot token and the admin chat that receives notifications
 - `DATABASE_URL` - SQLite path
+- `OPENAI_API_KEY`, `OPENAI_WEBHOOK_SECRET`, `OPENAI_REALTIME_{MODEL,VOICE,CONNECT_DELAY_MS}` - Realtime SIP voice calls
 
 ## Testing
 
