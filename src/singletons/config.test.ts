@@ -6,7 +6,7 @@ describe("Config defaults", () => {
         expect(Config.HENNOS_DEVELOPMENT_MODE).toBe(false);
         expect(Config.HENNOS_VERBOSE_LOGGING).toBe(false);
         expect(Config.HENNOS_MEMORY_ENABLED).toBe(false);
-        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
+        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(false);
         expect(Config.HENNOS_MEMORY_SCHEDULE_CRON).toBe("0 4 * * *");
         expect(Config.HENNOS_MEMORY_SCHEDULE_TZ).toBe("America/New_York");
         expect(Config.HENNOS_MEMORY_CONCURRENCY).toBe(5);
@@ -28,21 +28,10 @@ describe("Config overrides", () => {
     it("reads boolean flags that are exactly 'true'", () => {
         vi.stubEnv("HENNOS_DEVELOPMENT_MODE", "true");
         vi.stubEnv("HENNOS_MEMORY_ENABLED", "true");
+        vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "true");
 
         expect(Config.HENNOS_DEVELOPMENT_MODE).toBe(true);
         expect(Config.HENNOS_MEMORY_ENABLED).toBe(true);
-    });
-
-    it("memory extraction is on unless the variable is exactly 'false' (default-on kill switch)", () => {
-        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
-
-        vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "false");
-        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(false);
-
-        vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "no");
-        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
-
-        vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "true");
         expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(true);
     });
 
@@ -56,8 +45,10 @@ describe("Config overrides", () => {
 
     it("treats any other value of a boolean flag as false", () => {
         vi.stubEnv("HENNOS_DEVELOPMENT_MODE", "yes");
+        vi.stubEnv("HENNOS_MEMORY_EXTRACTION_ENABLED", "TRUE");
 
         expect(Config.HENNOS_DEVELOPMENT_MODE).toBe(false);
+        expect(Config.HENNOS_MEMORY_EXTRACTION_ENABLED).toBe(false);
     });
 
     it("parses TLS case-insensitively", () => {

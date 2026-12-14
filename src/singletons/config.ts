@@ -56,12 +56,12 @@ export class Config {
         return process.env.HENNOS_MEMORY_ENABLED === "true";
     }
 
-    /**
-     * Kill switch for the nightly memory extraction. Unlike the other feature flags this one is default-on:
-     * it is true unless the variable is exactly the string "false".
-     */
     static get HENNOS_MEMORY_EXTRACTION_ENABLED(): boolean {
-        return process.env.HENNOS_MEMORY_EXTRACTION_ENABLED !== "false";
+        if (!process.env.HENNOS_MEMORY_EXTRACTION_ENABLED) {
+            return false;
+        }
+
+        return process.env.HENNOS_MEMORY_EXTRACTION_ENABLED === "true";
     }
 
     static get HENNOS_MEMORY_SCHEDULE_CRON(): string {
