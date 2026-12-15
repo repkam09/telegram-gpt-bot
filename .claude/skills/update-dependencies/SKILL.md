@@ -140,6 +140,7 @@ Current decisions:
 | `puppeteer` | **allowed**, pinned to the installed version | Its postinstall downloads Chrome, which `fetch_webpage_content` needs. Without it the tool silently falls back to plain HTTP fetches that cannot render JavaScript. |
 | `prisma`, `@prisma/client`, `@prisma/engines` | denied | The client is generated explicitly by `npm run prisma:generate` (CI, `npm run build` and the Dockerfile all run it). |
 | `@swc/core`, `protobufjs` | denied | Nothing here relies on their install scripts. |
+| `fsevents` | denied | macOS-only optional dependency of vite/chokidar, so it is only installed (and only needs a decision) on a Mac; Linux, CI and Docker skip it. 2.x ships a prebuilt `fsevents.node` and has no install script; the lockfile's `hasInstallScript` flag is left over from older versions that compiled with node-gyp. |
 
 How it works (tested on npm 11.19.1):
 - On its own `allowScripts` is only advisory: all scripts still run and npm prints a warning. `strict-allow-scripts` is what enforces it.
