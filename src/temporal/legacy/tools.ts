@@ -11,7 +11,7 @@ import { PythonSandbox } from "../../tools/PythonSandbox";
 import { WolframAlpha } from "../../tools/WolframAlpha";
 import { ImageGenerationTool } from "../../tools/ImageGenerationTool";
 import { Config } from "../../singletons/config";
-import { MemoryTool } from "../../tools/MemoryTool";
+import { MemoryReadTool } from "../../tools/MemoryReadTool";
 
 export const LegacyTools: HennosBaseTool[] = [
     MetaFeedbackTool,
@@ -30,7 +30,7 @@ export const LegacyTools: HennosBaseTool[] = [
     SubtitleIssueReport,
     ListMyMediaRequests,
     ImageGenerationTool,
-    MemoryTool
+    MemoryReadTool
 ];
 
 export function availableTools(workflowId: string): HennosBaseTool[] | undefined {
