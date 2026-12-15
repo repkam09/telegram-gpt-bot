@@ -328,6 +328,22 @@ export class Config {
         return process.env.JELLYFIN_BASE_URL;
     }
 
+    static get LIFEFORCE_BASE_URL(): string | false {
+        if (!process.env.LIFEFORCE_BASE_URL) {
+            return false;
+        }
+
+        return process.env.LIFEFORCE_BASE_URL.replace(/\/+$/, "");
+    }
+
+    static get LIFEFORCE_AUTH_TOKEN(): string | false {
+        if (!process.env.LIFEFORCE_AUTH_TOKEN) {
+            return false;
+        }
+
+        return process.env.LIFEFORCE_AUTH_TOKEN;
+    }
+
     static get PUPPETEER_WAIT_UNTIL(): PuppeteerLifeCycleEvent {
         if (!process.env.PUPPETEER_WAIT_UNTIL) {
             return "networkidle2";

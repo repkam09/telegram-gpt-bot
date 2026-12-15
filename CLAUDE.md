@@ -90,7 +90,9 @@ export class MyTool extends BaseTool {
 
 Register it in `LegacyTools` in [src/temporal/legacy/tools.ts](src/temporal/legacy/tools.ts). `availableTools()` filters by `isEnabled()` on every call, and `processDefinedToolCalls` in [src/tools/tools.ts](src/tools/tools.ts) dispatches by tool name. There is a single list; no second registration is needed. Add a lazy getter to `Config` for any API key.
 
-Tools that need to notify the owner use `signalLegacyWorkflowAdminExternalContext`. The `memory` tool (`MemoryTool` + `tools/memory/MemoryFileStore.ts`) is a per-chat virtual `/memories` filesystem backed by the `MemoryFile` table, enabled by `HENNOS_MEMORY_ENABLED`.
+Tools that need to notify the owner use `signalLegacyWorkflowAdminExternalContext`. Name the user in those messages with `resolveRequesterName(workflowId)` ([tools/requester.ts](src/tools/requester.ts)), not the raw workflow ID: it returns the preferred name or first/last name (plus `@username`), falling back to `<platform> chat <chatId>` and then the workflow ID, and never throws.
+
+Media requests Jellyseerr cannot model (`audiobook_request`, `ebook_request`, `subtitle_issue_report`, `list_my_media_requests` in [MediaRequestTools.ts](src/tools/MediaRequestTools.ts)) are stored in the external repka-lifeforce `MediaRequests` API (`/api/requests`) through the client in [tools/lifeforce/LifeforceRequests.ts](src/tools/lifeforce/LifeforceRequests.ts), enabled when `LIFEFORCE_BASE_URL` and `LIFEFORCE_AUTH_TOKEN` are set. Lifeforce sends the admin notification, so these tools do not signal the admin chat. Requests are keyed by `requesterId` = `platform:chatId` (from the workflow ID), which is how `list_my_media_requests` finds a user's own requests; `requestedBy` comes from `resolveRequester`. Movie/TV requests still go to Jellyseerr (`jellyseer_media_request`). The `memory` tool (`MemoryTool` + `tools/memory/MemoryFileStore.ts`) is a per-chat virtual `/memories` filesystem backed by the `MemoryFile` table, enabled by `HENNOS_MEMORY_ENABLED`.
 
 ## Clients
 
@@ -160,6 +162,7 @@ Key vars:
 - `HENNOS_{TELEGRAM,API,GMAIL,SUPABASE,MEMORY}_ENABLED` - feature flags
 - `HENNOS_DEVELOPMENT_MODE` - skips the whitelist, enables CLI and static `public/` files
 - `TEMPORAL_HOST/PORT/NAMESPACE/TASK_QUEUE/API_KEY/USE_TLS` - Temporal connection (Temporal Cloud supported)
+- `LIFEFORCE_BASE_URL`, `LIFEFORCE_AUTH_TOKEN` - repka-lifeforce media request tracker used by the audiobook/ebook/subtitle tools
 - `TELEGRAM_BOT_KEY`, `TELEGRAM_BOT_ADMIN` - bot token and the admin chat that receives notifications
 - `DATABASE_URL` - SQLite path
 

@@ -33,6 +33,7 @@ const SCRUBBED_PREFIXES = [
     "OPEN_WEATHER",
     "JELLYSEER_",
     "JELLYFIN_",
+    "LIFEFORCE_",
     "GITHUB_",
     "GMAIL_",
     "GOOGLE_",
