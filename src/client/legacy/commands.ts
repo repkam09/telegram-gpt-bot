@@ -6,6 +6,9 @@ import { MEMORY_ROOT, MemoryFileStore, stripMemoryFrontmatter } from "../../tool
 import { Logger } from "../../singletons/logger";
 import { Config } from "../../singletons/config";
 import { getStartMessage } from "./static";
+import { isSipPairingAvailable } from "../../realtime/pairing";
+import { TelegramInstance } from "../telegram";
+import { phoneCommand } from "./phone";
 
 type ParsedCommand = {
     name: string;
@@ -32,6 +35,14 @@ export async function handleCommand(workflowId: string, author: string, msg: Mes
         return AgentResponseHandler.handleMessage(workflowId, `Unknown Command: ${msg.text}`);
     }
 
+    // /phone replies carry a reply keyboard (the share-contact button), which the text-only response handler
+    // cannot send, so they go straight to Telegram.
+    if (command.name === "phone" && isSipPairingAvailable()) {
+        const chatId = parseWorkflowId(workflowId).chatId;
+        const reply = await phoneCommand(workflowId, chatId, command.args);
+        return TelegramInstance.sendMessageWrapper(chatId, reply.text, reply.replyMarkup ? { reply_markup: reply.replyMarkup } : {});
+    }
+
     const reply = await runCommand(workflowId, command);
     return AgentResponseHandler.handleMessage(workflowId, reply);
 }
@@ -54,6 +65,11 @@ export async function runCommand(workflowId: string, command: ParsedCommand): Pr
 
         case "forget":
             return Config.HENNOS_MEMORY_ENABLED ? forgetCommand(workflowId, chatId, command.args) : unknownCommand(command);
+
+        // Pairing is only offered when SIP calls can reach Hennos. handleCommand sends /phone replies itself
+        // (they need a reply keyboard); this branch returns the same text for callers without a keyboard.
+        case "phone":
+            return isSipPairingAvailable() ? (await phoneCommand(workflowId, chatId, command.args)).text : unknownCommand(command);
 
         default:
             return unknownCommand(command);

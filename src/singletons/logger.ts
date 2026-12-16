@@ -3,6 +3,7 @@
 import pino from "pino";
 import { Config } from "./config";
 import { randomUUID } from "node:crypto";
+import { redactSecrets } from "../common/redact";
 
 export class Logger {
 
@@ -27,6 +28,7 @@ export class Logger {
     }
 
     static info(workflowId: string | undefined, message?: string): void {
+        message = redactSecrets(message);
         if (workflowId) {
             Logger.logger.info({
                 consumer: workflowId,
@@ -41,6 +43,7 @@ export class Logger {
     }
 
     static warn(workflowId: string | undefined, message?: string): void {
+        message = redactSecrets(message);
         if (workflowId) {
             Logger.logger.warn({
                 consumer: workflowId,
@@ -55,24 +58,26 @@ export class Logger {
     }
 
     static error(workflowId: string | undefined, message?: string, error?: Error): void {
+        message = redactSecrets(message);
         if (workflowId) {
             Logger.logger.error({
                 consumer: workflowId,
                 instance: Logger.instance,
-                message: error ? error.message : undefined,
-                stack: error ? error.stack : undefined,
+                message: error ? redactSecrets(error.message) : undefined,
+                stack: error ? redactSecrets(error.stack) : undefined,
             }, `<${workflowId}> ${message}`);
         } else {
             Logger.logger.error({
                 consumer: null,
                 instance: Logger.instance,
-                message: error ? error.message : undefined,
-                stack: error ? error.stack : undefined,
+                message: error ? redactSecrets(error.message) : undefined,
+                stack: error ? redactSecrets(error.stack) : undefined,
             }, message);
         }
     }
 
     static debug(workflowId: string | undefined, message?: string): void {
+        message = redactSecrets(message);
         if (Config.HENNOS_VERBOSE_LOGGING) {
             if (workflowId) {
                 Logger.logger.debug({
@@ -89,6 +94,7 @@ export class Logger {
     }
 
     static trace(workflowId: string | undefined, context: string) {
+        context = redactSecrets(context);
         Logger.logger.trace({
             consumer: workflowId,
             context: context,

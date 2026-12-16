@@ -6,6 +6,7 @@ import { TerminateCall } from "./terminate";
 import { RealtimeBraveSearch } from "./brave";
 import { RealtimeWeatherLookup } from "./weather";
 import { Request, Response } from "express";
+import { maskPhoneNumber, resolveSipCaller } from "./pairing";
 
 type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
@@ -135,12 +136,30 @@ export class HennosRealtime {
                 return res.status(400).send("Missing call_id");
             }
 
-            // TODO: Some way of looking up the phone number to associate with a workflowId
-            const workflowId = createWorkflowId("sip", callId);
+            // Only paired phone numbers of whitelisted users get a session. Everyone else is declined before a
+            // Realtime session exists, so an unknown caller costs nothing.
+            const caller = await resolveSipCaller(event.data.sip_headers);
+            if (!caller.ok) {
+                Logger.warn("HennosRealtime", `Declining call_id ${callId}: ${caller.reason}${caller.phoneNumber ? ` (${maskPhoneNumber(caller.phoneNumber)})` : ""}`);
+                await HennosRealtime.rejectCall(callId);
+                return res.status(200).json({ status: "rejected" });
+            }
+
+            const workflowId = createWorkflowId("sip", caller.chatId);
+            Logger.info(workflowId, `Accepting call_id ${callId} from paired number ${maskPhoneNumber(caller.phoneNumber)}`);
 
             await HennosRealtime.createRealtimeSIPSession(workflowId, event.data);
             return res.status(200).json({ status: "ok" });
         };
+    }
+
+    public static async rejectCall(callId: string): Promise<void> {
+        try {
+            await HennosRealtime.client.realtime.calls.reject(callId);
+        } catch (err: unknown) {
+            const error = err instanceof Error ? err : new Error(String(err));
+            Logger.error("HennosRealtime", `Error declining call_id ${callId}: ${error.message}`, error);
+        }
     }
 
     public static async createRealtimeSIPSession(workflowId: string, data: RealtimeCallIncomingEventData) {

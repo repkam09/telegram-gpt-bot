@@ -1,6 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import { createTestDatabase, TEST_CHAT_ID, TestDatabase } from "../../tests/helpers/database";
+import { pairPhoneNumber } from "./pairing";
 import { HennosRealtime } from "./sip";
 
 const SECRET_BYTES = randomBytes(32);
@@ -11,7 +13,7 @@ const event = {
     id: "evt_123",
     type: "realtime.call.incoming",
     created_at: Math.floor(Date.now() / 1000),
-    data: { call_id: "rtc_abc", sip_headers: [] },
+    data: { call_id: "rtc_abc", sip_headers: [{ name: "From", value: "\"Caller\" <sip:+15551234567@pstn.twilio.com>;tag=1" }] },
 };
 
 // Signs the way OpenAI does (standard-webhooks): HMAC-SHA256 over "id.timestamp.body" with the decoded secret.
@@ -53,24 +55,59 @@ async function post(body: string, headers: Record<string, string>) {
 }
 
 describe("HennosRealtime.middleware", () => {
+    let testDb: TestDatabase;
     let createSession: ReturnType<typeof vi.spyOn>;
+    let rejectCall: ReturnType<typeof vi.spyOn>;
 
-    beforeEach(() => {
+    beforeAll(async () => {
+        testDb = await createTestDatabase();
+    });
+
+    afterAll(async () => {
+        await testDb.cleanup();
+    });
+
+    beforeEach(async () => {
+        await testDb.reset();
+        await pairPhoneNumber(String(TEST_CHAT_ID), "15551234567");
         vi.stubEnv("OPENAI_API_KEY", "test-key");
         vi.stubEnv("OPENAI_WEBHOOK_SECRET", SECRET);
         createSession = vi.spyOn(HennosRealtime, "createRealtimeSIPSession").mockResolvedValue(undefined);
+        rejectCall = vi.spyOn(HennosRealtime, "rejectCall").mockResolvedValue(undefined);
     });
 
     afterEach(() => {
         createSession.mockRestore();
+        rejectCall.mockRestore();
     });
 
-    it("accepts a correctly signed call and starts the session", async () => {
+    it("accepts a signed call from a paired number and starts the session as that user", async () => {
         const body = JSON.stringify(event);
         const res = await post(body, signedHeaders(body));
 
         expect(res.statusCode).toBe(200);
-        expect(createSession).toHaveBeenCalledWith(expect.stringContaining("rtc_abc"), event.data);
+        expect(rejectCall).not.toHaveBeenCalled();
+        expect(createSession).toHaveBeenCalledWith(JSON.stringify({ platform: "sip", chatId: String(TEST_CHAT_ID), type: "realtime" }), event.data);
+    });
+
+    it("declines a signed call from an unpaired number without starting a session", async () => {
+        const unpaired = { ...event, data: { ...event.data, sip_headers: [{ name: "From", value: "<sip:+15550000000@pstn.twilio.com>" }] } };
+        const body = JSON.stringify(unpaired);
+        const res = await post(body, signedHeaders(body));
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toEqual({ status: "rejected" });
+        expect(rejectCall).toHaveBeenCalledWith("rtc_abc");
+        expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it("declines a signed call whose paired user is no longer whitelisted", async () => {
+        await testDb.db.user.update({ where: { chatId: BigInt(TEST_CHAT_ID) }, data: { whitelisted: false } });
+        const body = JSON.stringify(event);
+        await post(body, signedHeaders(body));
+
+        expect(rejectCall).toHaveBeenCalledWith("rtc_abc");
+        expect(createSession).not.toHaveBeenCalled();
     });
 
     it("rejects a request without signature headers", async () => {

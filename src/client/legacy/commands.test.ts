@@ -181,6 +181,20 @@ describe("runCommand", () => {
         });
     });
 
+    describe("/phone", () => {
+        it("is unknown and left out of the help text while SIP is not configured", async () => {
+            expect(await run("/phone")).toBe("Unknown Command: /phone");
+            expect(getStartMessage()).not.toContain("/phone");
+        });
+
+        it("is offered once the API and SIP webhook secret are set", async () => {
+            vi.stubEnv("HENNOS_API_ENABLED", "true");
+            vi.stubEnv("OPENAI_WEBHOOK_SECRET", "whsec_test");
+            expect(await run("/phone remove")).toBe("You have no paired phone number.");
+            expect(getStartMessage()).toContain("/phone pairs your phone number");
+        });
+    });
+
     it("rejects unknown commands", async () => {
         expect(await run("/settings")).toBe("Unknown Command: /settings");
     });
