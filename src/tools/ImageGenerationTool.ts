@@ -1,6 +1,6 @@
 import { Logger } from "../singletons/logger";
 import type { HennosTool } from "../provider";
-import { BaseTool, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
+import { BaseTool, TOOL_HTTP_TIMEOUT_MS, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
 import { Config } from "../singletons/config";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -104,7 +104,7 @@ class LiteLLMImageProvider {
         if (image.b64_json) {
             buffer = Buffer.from(image.b64_json, "base64");
         } else if (image.url) {
-            const download = await fetch(image.url);
+            const download = await fetch(image.url, { signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS) });
             if (!download.ok) {
                 throw new Error(`Failed to download generated image, HTTP ${download.status}`);
             }

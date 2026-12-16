@@ -1,28 +1,144 @@
 import { Message } from "node-telegram-bot-api";
 import { AgentResponseHandler } from "../../response";
-import { comingSoonMessage, getStartMessage } from "./static";
+import { Database } from "../../database";
+import { parseWorkflowId } from "../../temporal/legacy/interface";
+import { MEMORY_ROOT, MemoryFileStore, stripMemoryFrontmatter } from "../../tools/memory/MemoryFileStore";
+import { Logger } from "../../singletons/logger";
+import { getStartMessage } from "./static";
+
+type ParsedCommand = {
+    name: string;
+    args: string;
+}
+
+/** Parses "/name args" and "/name@BotName args". Returns null for anything that is not a command. */
+export function parseCommand(text: string): ParsedCommand | null {
+    const match = /^\/([A-Za-z0-9_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(text.trim());
+    if (!match) {
+        return null;
+    }
+
+    return { name: match[1].toLowerCase(), args: (match[2] ?? "").trim() };
+}
 
 export async function handleCommand(workflowId: string, author: string, msg: Message): Promise<void> {
     if (!msg.from || !msg.text) {
         return;
     }
 
-    if (msg.text === "/reset") {
-        // TODO: This command needs to clear the messages from the users database entries
-        return AgentResponseHandler.handleMessage(workflowId, comingSoonMessage());
+    const command = parseCommand(msg.text);
+    if (!command) {
+        return AgentResponseHandler.handleMessage(workflowId, `Unknown Command: ${msg.text}`);
     }
 
-    if (msg.text === "/start") {
-        return AgentResponseHandler.handleMessage(workflowId, getStartMessage());
+    const reply = await runCommand(workflowId, command);
+    return AgentResponseHandler.handleMessage(workflowId, reply);
+}
+
+export async function runCommand(workflowId: string, command: ParsedCommand): Promise<string> {
+    const chatId = parseWorkflowId(workflowId).chatId;
+
+    switch (command.name) {
+        case "start":
+        case "help":
+        case "about":
+            return getStartMessage();
+
+        case "reset":
+            return resetCommand(workflowId, chatId, command.args);
+
+        case "memory":
+            return memoryCommand(chatId, command.args);
+
+        case "forget":
+            return forgetCommand(workflowId, chatId, command.args);
+
+        default:
+            return `Unknown Command: /${command.name}`;
+    }
+}
+
+async function resetCommand(workflowId: string, chatId: string, args: string): Promise<string> {
+    const db = Database.instance();
+    const count = await db.messages.count({ where: { chatId: Number(chatId) } });
+
+    if (args.toLowerCase() !== "confirm") {
+        if (count === 0) {
+            return "There is no conversation history to clear.";
+        }
+
+        return [
+            `This will permanently delete your conversation history with Hennos (${count} messages). It cannot be undone.`,
+            "Saved memories are kept; use /memory to see them and /forget to remove them.",
+            "Send `/reset confirm` to continue.",
+        ].join("\n\n");
     }
 
-    if (msg.text === "/help" || msg.text === "/about") {
-        return AgentResponseHandler.handleMessage(workflowId, getStartMessage());
+    const result = await db.messages.deleteMany({ where: { chatId: Number(chatId) } });
+    Logger.info(workflowId, `/reset deleted ${result.count} messages for chatId ${chatId}`);
+    return `Conversation history cleared (${result.count} messages deleted). Saved memories were kept.`;
+}
+
+/** Accepts "/memories/profile.md", "profile.md" or "people/alex.md" and returns the full memory path. */
+function memoryPath(raw: string): string {
+    return raw.startsWith("/") ? raw : `${MEMORY_ROOT}/${raw}`;
+}
+
+async function memoryCommand(chatId: string, args: string): Promise<string> {
+    const store = new MemoryFileStore(chatId);
+
+    if (args) {
+        const path = memoryPath(args);
+        const content = await store.readRaw(path);
+        if (content === null) {
+            return `There is no memory file at ${path}. Send /memory to list your memory files.`;
+        }
+
+        return `**${path}**\n\n${stripMemoryFrontmatter(content) || "(empty)"}`;
     }
 
-    if (msg.text === "/settings") {
-        return AgentResponseHandler.handleMessage(workflowId, comingSoonMessage());
+    const files = await store.listFiles();
+    if (files.length === 0) {
+        return "Hennos has not saved any memories about you yet.";
     }
 
-    return AgentResponseHandler.handleMessage(workflowId, `Unknown Command: ${msg.text}`);
+    const lines = files.map((file) => `- \`${file.path}\`${file.description ? `: ${file.description}` : ""}`);
+    return [
+        `Hennos has saved ${files.length} memory file${files.length === 1 ? "" : "s"} about you:`,
+        lines.join("\n"),
+        "Send `/memory <file>` to read one, or `/forget <file>` to delete it.",
+    ].join("\n\n");
+}
+
+async function forgetCommand(workflowId: string, chatId: string, args: string): Promise<string> {
+    const store = new MemoryFileStore(chatId);
+
+    if (!args) {
+        return "Send `/forget <file>` to delete one memory file (see /memory for the list), or `/forget all` to delete every memory Hennos has saved about you.";
+    }
+
+    const lowered = args.toLowerCase();
+    if (lowered === "all" || lowered === "all confirm") {
+        const files = await store.listFiles();
+        if (files.length === 0) {
+            return "Hennos has not saved any memories about you.";
+        }
+
+        if (lowered !== "all confirm") {
+            return `This will permanently delete all ${files.length} memory file${files.length === 1 ? "" : "s"} Hennos has saved about you. It cannot be undone. Send \`/forget all confirm\` to continue.`;
+        }
+
+        const result = await Database.instance().memoryFile.deleteMany({ where: { chatId } });
+        Logger.info(workflowId, `/forget all deleted ${result.count} memory files for chatId ${chatId}`);
+        return `Deleted ${result.count} memory file${result.count === 1 ? "" : "s"}.`;
+    }
+
+    const path = memoryPath(args);
+    if (await store.readRaw(path) === null) {
+        return `There is no memory file at ${path}. Send /memory to list your memory files.`;
+    }
+
+    await store.delete(path);
+    Logger.info(workflowId, `/forget deleted memory file ${path} for chatId ${chatId}`);
+    return `Deleted ${path}.`;
 }

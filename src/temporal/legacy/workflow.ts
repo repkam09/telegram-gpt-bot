@@ -4,6 +4,7 @@ import {
     condition,
     continueAsNew,
     defineSignal,
+    patched,
     proxyActivities,
     setHandler,
     workflowInfo,
@@ -42,6 +43,15 @@ const { legacyCompletion, legacyAction } = proxyActivities<typeof activities>({
     },
 });
 
+// Tools with external side effects are not idempotent: a retry after a timeout could repeat the side effect,
+// so they get one attempt and any failure goes back to the model as the tool result.
+const { legacyAction: legacyActionOnce } = proxyActivities<typeof activities>({
+    startToCloseTimeout: "15 minutes",
+    retry: {
+        maximumAttempts: 1,
+    },
+});
+
 // A failed activity surfaces as an ActivityFailure whose own message is generic ("Activity task failed").
 // The useful message, the one thrown by the activity itself, is on the cause.
 function failureMessage(err: unknown): string {
@@ -77,13 +87,17 @@ export async function legacyWorkflow(input: LegacyWorkflowInput): Promise<void> 
      
     while (true) {
         try {
-            // grab all the pending messages and put them into the database
-            while (pending.length > 0) {
-                const entry = pending.shift()!;
-                await persistLegacyUserMessage({
-                    name: entry.author,
-                    message: entry.message,
-                });
+            // Grab all the pending messages and put them into the database. Messages that arrive while tools are
+            // running wait until this turn has its answer: persisting them now would put them in the history ahead of
+            // the tool calls that came before them. They start the next turn instead.
+            if (tools.length === 0 || !patched("defer-pending-during-tool-loop")) {
+                while (pending.length > 0) {
+                    const entry = pending.shift()!;
+                    await persistLegacyUserMessage({
+                        name: entry.author,
+                        message: entry.message,
+                    });
+                }
             }
 
             const classification = await classifyPromptComplexity({
@@ -117,8 +131,9 @@ export async function legacyWorkflow(input: LegacyWorkflowInput): Promise<void> 
 
             if (agentThought.__type === "action") {
                 const pending = agentThought.payload.map(async (payload) => {
+                    const runAction = payload.idempotent === false ? legacyActionOnce : legacyAction;
                     try {
-                        const actionResult = await legacyAction(
+                        const actionResult = await runAction(
                             payload.name,
                             payload.input,
                         );

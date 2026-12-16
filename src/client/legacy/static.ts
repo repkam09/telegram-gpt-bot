@@ -10,10 +10,12 @@ Hennos supports the following features for whitelisted users:
 - Image messages as input.
 - GPS location based context (if the user sends a location, the bot will take that into account in future conversation).
 
+Commands:
+- /memory lists what Hennos remembers about you; /memory <file> shows one memory file.
+- /forget <file> deletes a memory file; /forget all deletes every memory.
+- /reset clears your conversation history (memories are kept).
+- /help shows this message.
+
 For more information check out the [GitHub repository](https://github.com/repkam09/telegram-gpt-bot).
 `;
-}
-
-export function comingSoonMessage(): string {
-    return "Hennos v2 has been released, some features are not yet implemented but will be coming soon!";
 }

@@ -22,11 +22,13 @@ RUN npm ci
 # Copy the rest of the application code
 COPY src src
 
-# Copy the public directory
-COPY public public
-
 # Run the typescript build
 RUN npm run build
+
+# /healthz is served by the API client (HENNOS_API_ENABLED). HENNOS_API_PORT is normally set in the mounted .env, which
+# this shell cannot see, so the port defaults to the one docker-compose.yml publishes.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:${HENNOS_API_PORT:-16006}/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 
 # Start the application
 CMD [ "npm", "start" ]

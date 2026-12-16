@@ -77,6 +77,8 @@ model Messages {
   datetime DateTime @default(now())
   role     String
   from     BigInt   @default(-1)
+
+  @@index([chatId, id])
 }
 
 model HennosLink {

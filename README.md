@@ -11,7 +11,6 @@ Hennos is built in a few different parts, the main core being a Temporal Workflo
 Outside of the core are different clients that can send signals to the Workflow to interact with the system. Currently supported clients include:
 
 - Telegram
-- Web (via REST API, with Server-Sent Events for responses)
 - CLI (development only)
 - OpenAI Realtime SIP voice calls
 
