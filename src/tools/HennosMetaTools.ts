@@ -3,6 +3,7 @@ import type { HennosTool } from "../provider";
 import { BaseTool, TOOL_HTTP_TIMEOUT_MS, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
 import { Config } from "../singletons/config";
 import { signalLegacyWorkflowAdminExternalContext } from "../temporal/legacy/interface";
+import { resolveRequesterName } from "./requester";
 
 export class MetaBugReport extends BaseTool {
     public static readonly idempotent = false;
@@ -218,7 +219,8 @@ export class MetaFeedbackTool extends BaseTool {
         }
 
         try {
-            const formattedMessage = `📬 Feedback from ${workflowId}:\n\n${args.message}`;
+            const requester = await resolveRequesterName(workflowId);
+            const formattedMessage = `📬 Feedback from ${requester}:\n\n${args.message}`;
             await signalLegacyWorkflowAdminExternalContext(workflowId, `<hennos_feedback>\n${formattedMessage}\n</hennos_feedback>`);
 
             return ["Your feedback has been sent to the creator. Thank you for your input!", metadata];

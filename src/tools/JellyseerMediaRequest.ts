@@ -3,6 +3,7 @@ import { BaseTool, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } fr
 import { Config } from "../singletons/config";
 import { Logger } from "../singletons/logger";
 import { signalLegacyWorkflowAdminExternalContext } from "../temporal/legacy/interface";
+import { resolveRequesterName } from "./requester";
 
 export class JellyseerMediaRequest extends BaseTool {
     public static readonly idempotent = false;
@@ -123,7 +124,8 @@ export class JellyseerMediaRequest extends BaseTool {
 
             Logger.info(workflowId, `jellyseer_media_request. ${JSON.stringify(results)}`);
 
-            await signalLegacyWorkflowAdminExternalContext(workflowId, `User ${workflowId} has requested ${args.mediaType} with id ${args.mediaId}. Please review the request within the Jellyfin/Jellyseer system.`);
+            const requester = await resolveRequesterName(workflowId);
+            await signalLegacyWorkflowAdminExternalContext(workflowId, `User ${requester} has requested ${args.mediaType} with id ${args.mediaId}. Please review the request within the Jellyfin/Jellyseer system.`);
             return [JSON.stringify({ status: "requested" }), metadata];
         } catch (err: unknown) {
             const error = err as Error;

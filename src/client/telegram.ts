@@ -64,10 +64,17 @@ export class TelegramInstance {
             }
         });
 
+        // The memory commands only appear once memory is exposed to users (HENNOS_MEMORY_ENABLED).
+        const memoryCommands = Config.HENNOS_MEMORY_ENABLED
+            ? [
+                { command: "memory", description: "See what Hennos remembers about you" },
+                { command: "forget", description: "Delete a memory, or all of them" },
+            ]
+            : [];
+
         bot.setMyCommands([
             { command: "help", description: "What Hennos can do" },
-            { command: "memory", description: "See what Hennos remembers about you" },
-            { command: "forget", description: "Delete a memory, or all of them" },
+            ...memoryCommands,
             { command: "reset", description: "Clear your conversation history" },
         ]).catch((err: unknown) => {
             Logger.warn("telegram", `Unable to register Telegram bot commands: ${err}`);

@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDatabase, TEST_CHAT_ID, TestDatabase } from "../../../tests/helpers/database";
 import { createWorkflowId } from "../../temporal/legacy/interface";
 import { MemoryFileStore } from "../../tools/memory/MemoryFileStore";
 import { parseCommand, runCommand } from "./commands";
+import { getStartMessage } from "./static";
 
 const OTHER_CHAT_ID = 42;
 const workflowId = createWorkflowId("legacy", String(TEST_CHAT_ID));
@@ -63,6 +64,7 @@ describe("runCommand", () => {
         });
 
         it("deletes only this chat's messages when confirmed, and keeps memories", async () => {
+            vi.stubEnv("HENNOS_MEMORY_ENABLED", "true");
             await addMessages(TEST_CHAT_ID, 3);
             await addMessages(OTHER_CHAT_ID, 2);
             await new MemoryFileStore(String(TEST_CHAT_ID), testDb.db).create("/memories/profile.md", "Name: Test");
@@ -75,12 +77,24 @@ describe("runCommand", () => {
             expect(await testDb.db.memoryFile.count()).toBe(1);
         });
 
+        it("does not mention memories while memory is hidden", async () => {
+            await addMessages(TEST_CHAT_ID, 2);
+
+            expect(await run("/reset")).not.toContain("/memory");
+            const reply = await run("/reset confirm");
+            expect(reply).toBe("Conversation history cleared (2 messages deleted).");
+        });
+
         it("says so when there is nothing to clear", async () => {
             expect(await run("/reset")).toContain("no conversation history");
         });
     });
 
     describe("/memory", () => {
+        beforeEach(() => {
+            vi.stubEnv("HENNOS_MEMORY_ENABLED", "true");
+        });
+
         it("says when there are no memories", async () => {
             expect(await run("/memory")).toContain("not saved any memories");
         });
@@ -114,6 +128,10 @@ describe("runCommand", () => {
     });
 
     describe("/forget", () => {
+        beforeEach(() => {
+            vi.stubEnv("HENNOS_MEMORY_ENABLED", "true");
+        });
+
         it("explains its usage without arguments", async () => {
             expect(await run("/forget")).toContain("/forget all");
         });
@@ -141,6 +159,25 @@ describe("runCommand", () => {
             expect(await run("/forget all confirm")).toBe("Deleted 1 memory file.");
             expect(await testDb.db.memoryFile.count({ where: { chatId: String(OTHER_CHAT_ID) } })).toBe(1);
             expect(await testDb.db.memoryFile.count({ where: { chatId: String(TEST_CHAT_ID) } })).toBe(0);
+        });
+    });
+
+    describe("while HENNOS_MEMORY_ENABLED is off", () => {
+        it("treats /memory and /forget as unknown and touches no files", async () => {
+            await new MemoryFileStore(String(TEST_CHAT_ID), testDb.db).create("/memories/profile.md", "Name: Test");
+
+            expect(await run("/memory")).toBe("Unknown Command: /memory");
+            expect(await run("/memory profile.md")).toBe("Unknown Command: /memory");
+            expect(await run("/forget all confirm")).toBe("Unknown Command: /forget");
+            expect(await testDb.db.memoryFile.count()).toBe(1);
+        });
+
+        it("leaves the memory commands out of the help text", async () => {
+            expect(getStartMessage()).not.toContain("/memory");
+            expect(await run("/help")).toContain("/reset");
+
+            vi.stubEnv("HENNOS_MEMORY_ENABLED", "true");
+            expect(getStartMessage()).toContain("/memory");
         });
     });
 

@@ -5,7 +5,7 @@ import { CreateArtifact } from "../../tools/CreateArtifact";
 import { FetchWebpageContent } from "../../tools/FetchWebpageContent";
 import { MetaFeedbackTool, MetaFeatureRequest, MetaBugReport, MetaErrorTool } from "../../tools/HennosMetaTools";
 import { JellyseerMediaRequest, JellyseerMediaSearch } from "../../tools/JellyseerMediaRequest";
-import { AudiobookRequest, EbookRequest } from "../../tools/MiscFileRequestTool";
+import { AudiobookRequest, EbookRequest, ListMyMediaRequests, SubtitleIssueReport } from "../../tools/MediaRequestTools";
 import { OpenWeatherMapLookupTool } from "../../tools/OpenWeatherMapLookupTool";
 import { PythonSandbox } from "../../tools/PythonSandbox";
 import { WolframAlpha } from "../../tools/WolframAlpha";
@@ -27,6 +27,8 @@ export const LegacyTools: HennosBaseTool[] = [
     JellyseerMediaSearch,
     AudiobookRequest,
     EbookRequest,
+    SubtitleIssueReport,
+    ListMyMediaRequests,
     ImageGenerationTool,
     MemoryReadTool
 ];

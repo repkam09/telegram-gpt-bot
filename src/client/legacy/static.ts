@@ -1,4 +1,12 @@
+import { Config } from "../../singletons/config";
+
 export function getStartMessage(): string {
+    const commands = Config.HENNOS_MEMORY_ENABLED
+        ? `- /memory lists what Hennos remembers about you; /memory <file> shows one memory file.
+- /forget <file> deletes a memory file; /forget all deletes every memory.
+- /reset clears your conversation history (memories are kept).`
+        : "- /reset clears your conversation history.";
+
     return `Hennos is a conversational chat assistant powered by a number of different large language models.
 
 Hennos is available to whitelisted users only. Your messages will be subject to moderation before being sent to the bot.
@@ -11,9 +19,7 @@ Hennos supports the following features for whitelisted users:
 - GPS location based context (if the user sends a location, the bot will take that into account in future conversation).
 
 Commands:
-- /memory lists what Hennos remembers about you; /memory <file> shows one memory file.
-- /forget <file> deletes a memory file; /forget all deletes every memory.
-- /reset clears your conversation history (memories are kept).
+${commands}
 - /help shows this message.
 
 For more information check out the [GitHub repository](https://github.com/repkam09/telegram-gpt-bot).

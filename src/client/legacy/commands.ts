@@ -4,6 +4,7 @@ import { Database } from "../../database";
 import { parseWorkflowId } from "../../temporal/legacy/interface";
 import { MEMORY_ROOT, MemoryFileStore, stripMemoryFrontmatter } from "../../tools/memory/MemoryFileStore";
 import { Logger } from "../../singletons/logger";
+import { Config } from "../../singletons/config";
 import { getStartMessage } from "./static";
 
 type ParsedCommand = {
@@ -47,15 +48,20 @@ export async function runCommand(workflowId: string, command: ParsedCommand): Pr
         case "reset":
             return resetCommand(workflowId, chatId, command.args);
 
+        // Memory is hidden from users until HENNOS_MEMORY_ENABLED is on, even while the nightly extraction writes it.
         case "memory":
-            return memoryCommand(chatId, command.args);
+            return Config.HENNOS_MEMORY_ENABLED ? memoryCommand(chatId, command.args) : unknownCommand(command);
 
         case "forget":
-            return forgetCommand(workflowId, chatId, command.args);
+            return Config.HENNOS_MEMORY_ENABLED ? forgetCommand(workflowId, chatId, command.args) : unknownCommand(command);
 
         default:
-            return `Unknown Command: /${command.name}`;
+            return unknownCommand(command);
     }
+}
+
+function unknownCommand(command: ParsedCommand): string {
+    return `Unknown Command: /${command.name}`;
 }
 
 async function resetCommand(workflowId: string, chatId: string, args: string): Promise<string> {
@@ -69,14 +75,15 @@ async function resetCommand(workflowId: string, chatId: string, args: string): P
 
         return [
             `This will permanently delete your conversation history with Hennos (${count} messages). It cannot be undone.`,
-            "Saved memories are kept; use /memory to see them and /forget to remove them.",
+            ...(Config.HENNOS_MEMORY_ENABLED ? ["Saved memories are kept; use /memory to see them and /forget to remove them."] : []),
             "Send `/reset confirm` to continue.",
         ].join("\n\n");
     }
 
     const result = await db.messages.deleteMany({ where: { chatId: Number(chatId) } });
     Logger.info(workflowId, `/reset deleted ${result.count} messages for chatId ${chatId}`);
-    return `Conversation history cleared (${result.count} messages deleted). Saved memories were kept.`;
+    const cleared = `Conversation history cleared (${result.count} messages deleted).`;
+    return Config.HENNOS_MEMORY_ENABLED ? `${cleared} Saved memories were kept.` : cleared;
 }
 
 /** Accepts "/memories/profile.md", "profile.md" or "people/alex.md" and returns the full memory path. */
