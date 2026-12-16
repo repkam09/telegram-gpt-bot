@@ -1,7 +1,11 @@
 import { Config } from "../../singletons/config";
 import { decidePredicates, DecisionPredicate } from "../legacy/activities/decision";
 
-export type MemoryMessage = { id: number; role: string; content: string };
+/** A message considered for memory extraction; `datetime` is when it was sent. */
+export type MemoryMessage = { id: number; role: string; content: string; datetime: Date };
+
+/** The gate only reads who said what, not when. */
+type GateMessage = Omit<MemoryMessage, "datetime">;
 
 /** Probabilities of "yes" from the decision model, one per question. */
 export type MemoryGateSignals = {
@@ -85,7 +89,7 @@ export function decideGate(signals: MemoryGateSignals): MemoryGateDecision {
     return { extract: true, reason: signals.secret >= SECRET_THRESHOLD ? `${reason}${SECRET_FLAGGED}` : reason, signals };
 }
 
-export function formatGateInput(messages: MemoryMessage[]): string {
+export function formatGateInput(messages: GateMessage[]): string {
     const clip = (text: string) => text.length > DECISION_MESSAGE_MAX_CHARS ? `${text.slice(0, DECISION_MESSAGE_MAX_CHARS)}...` : text;
     return `Conversation:\n${messages.map((message) => `${message.role}: ${clip(message.content)}`).join("\n")}`;
 }
@@ -94,7 +98,7 @@ export function formatGateInput(messages: MemoryMessage[]): string {
  * Runs the gate for one chunk of messages. Throws when no decision model is configured or the call fails;
  * the caller treats that as "stop this chat for tonight and keep the watermark".
  */
-export async function runGate(messages: MemoryMessage[]): Promise<MemoryGateDecision> {
+export async function runGate(messages: GateMessage[]): Promise<MemoryGateDecision> {
     const model = Config.LITELLM_DECISION_MODEL;
     if (!model) {
         throw new Error("No memory decision model configured (LITELLM_DECISION_MODEL)");

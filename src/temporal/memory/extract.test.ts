@@ -11,7 +11,8 @@ vi.mock("../../provider", () => ({
 }));
 
 const chatId = String(TEST_CHAT_ID);
-const messages = [{ id: 1, role: "user", content: "My name is Sam and I live in Buffalo" }];
+const SENT = new Date("2025-03-14T12:00:00Z");
+const messages = [{ id: 1, role: "user", content: "My name is Sam and I live in Buffalo", datetime: SENT }];
 
 function toolCall(id: string, input: Record<string, unknown>, name = "memory") {
     return { __type: "tool" as const, payload: [{ name, input, id }] };
@@ -45,7 +46,7 @@ describe("extractMemories", () => {
         expect(tools).toHaveLength(1);
         expect(tools[0].function.name).toBe("memory");
         expect(context[0].role).toBe("system");
-        expect(context[1].content).toContain("My name is Sam");
+        expect(context[1].content).toContain("[2025-03-14] user: My name is Sam");
         expect(result).toEqual({ iterations: 1, changes: [], summary: "no changes", capped: false });
     });
 
@@ -92,7 +93,7 @@ describe("extractMemories", () => {
             .mockResolvedValueOnce(toolCall("1", { command: "str_replace", path: "/memories/topics/food.md", old_str: "\n- [stated] drinks coffee", new_str: "" }))
             .mockResolvedValueOnce({ __type: "string", payload: "removed" });
 
-        await extractMemories("wf", chatId, [{ id: 2, role: "user", content: "forget that I drink coffee" }]);
+        await extractMemories("wf", chatId, [{ id: 2, role: "user", content: "forget that I drink coffee", datetime: SENT }]);
 
         const content = await store.view("/memories/topics/food.md");
         expect(content).toContain("likes tea");
