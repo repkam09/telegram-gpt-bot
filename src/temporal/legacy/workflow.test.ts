@@ -92,7 +92,7 @@ describe("legacyWorkflow", () => {
         return { __type: "string", payload };
     }
 
-    function action(...calls: { name: string; input: Record<string, string>; id: string }[]): LegacyAgenticResponse {
+    function action(...calls: { name: string; input: Record<string, string>; id: string; idempotent?: boolean }[]): LegacyAgenticResponse {
         return { __type: "action", payload: calls };
     }
 
@@ -214,6 +214,68 @@ describe("legacyWorkflow", () => {
         // The message thrown by the tool is passed along, not the generic ActivityFailure wrapper text.
         expect(response?.result).toBe("Error executing tool broken: tool exploded");
         expect(broadcasts).toEqual(["Sorry, that tool failed"]);
+    });
+
+    it("runs a non-idempotent tool once and reports a retryable failure back to the model", async () => {
+        legacyCompletion
+            .mockResolvedValueOnce(action({ name: "file_issue", input: {}, id: "call-x", idempotent: false }))
+            .mockResolvedValueOnce(text("That did not work"));
+        legacyAction.mockRejectedValue(ApplicationFailure.retryable("upstream timed out"));
+        const worker = await createWorker();
+
+        await worker.runUntil(async () => {
+            const handle = await startWorkflow(worker);
+            await sendMessage(handle, "file an issue");
+            await waitFor(() => broadcasts.length === 1);
+            await handle.terminate("test complete");
+        });
+
+        expect(legacyAction).toHaveBeenCalledTimes(1);
+        const context = legacyCompletion.mock.calls[1][0].context as { role: string; result?: string }[];
+        expect(context.find((entry) => entry.role === "tool_response")?.result).toBe("Error executing tool file_issue: upstream timed out");
+    });
+
+    it("holds a message sent during a tool call until the current turn is answered, then answers it in a new turn", async () => {
+        let releaseTool: () => void = () => undefined;
+        let toolStarted = false;
+        legacyAction.mockImplementation(async () => {
+            toolStarted = true;
+            await new Promise<void>((resolve) => {
+                releaseTool = resolve;
+            });
+            return "tool data";
+        });
+        legacyCompletion
+            .mockResolvedValueOnce(action({ name: "slow", input: {}, id: "call-1" }))
+            .mockResolvedValueOnce(text("first answer"))
+            .mockResolvedValueOnce(text("second answer"));
+        const worker = await createWorker();
+
+        await worker.runUntil(async () => {
+            const handle = await startWorkflow(worker);
+            await sendMessage(handle, "first question");
+            await waitFor(() => toolStarted, { description: "the tool to start" });
+
+            await sendMessage(handle, "sent while the tool ran");
+            // Give the workflow time to process the signal before the tool finishes.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            releaseTool();
+
+            await waitFor(() => broadcasts.length === 2, { description: "both answers" });
+            await handle.terminate("test complete");
+        });
+
+        // The second completion is still the first turn: tool context, and no new user message in the history yet.
+        expect(legacyCompletion.mock.calls[1][0]).toMatchObject({ iterations: 1 });
+        expect(legacyCompletion.mock.calls[2][0]).toMatchObject({ context: [], iterations: 0 });
+
+        const rows = await storedMessages();
+        expect(rows.map((row) => [row.role, row.content])).toEqual([
+            ["user", "first question"],
+            ["assistant", "first answer"],
+            ["user", "sent while the tool ran"],
+            ["assistant", "second answer"],
+        ]);
     });
 
     it("handles several messages in sequence and resets tool state between turns", async () => {

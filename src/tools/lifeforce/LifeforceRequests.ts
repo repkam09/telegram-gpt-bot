@@ -1,4 +1,5 @@
 import { Config } from "../../singletons/config";
+import { HENNOS_USER_AGENT, TOOL_HTTP_TIMEOUT_MS } from "../BaseTool";
 
 /**
  * Client for the repka-lifeforce MediaRequests plugin (`/api/requests`), which tracks requests that
@@ -37,7 +38,6 @@ export type MediaRequest = {
     status: MediaRequestStatus;
 };
 
-const HENNOS_USER_AGENT = "HennosBot/1.0";
 
 export class LifeforceRequestError extends Error {
     constructor(public readonly status: number, message: string) {
@@ -57,6 +57,7 @@ async function lifeforceFetch<T>(path: string, init: { method: "GET" | "POST"; b
 
     const response = await fetch(`${Config.LIFEFORCE_BASE_URL}${path}`, {
         method: init.method,
+        signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
         headers: {
             "Authorization": Config.LIFEFORCE_AUTH_TOKEN,
             "User-Agent": HENNOS_USER_AGENT,

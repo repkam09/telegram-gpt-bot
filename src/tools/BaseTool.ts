@@ -9,15 +9,26 @@ export type ToolCallFunctionArgs = HennosToolCall["function"]["arguments"];
 export type ToolCallMetadata = any;
 export type ToolCallResponse = [string, ToolCallMetadata];
 
-const HENNOS_USER_AGENT = "HennosBot/1.0";
+export const HENNOS_USER_AGENT = "HennosBot/1.0";
+
+/** Upper bound for a single outbound HTTP request made by a tool, so a hung upstream cannot hold an activity open. */
+export const TOOL_HTTP_TIMEOUT_MS = 30_000;
 
 export type HennosBaseTool = {
+    idempotent: boolean;
     isEnabled: () => boolean;
     definition: () => HennosTool;
     callback: (workflowId: string, args: ToolCallFunctionArgs, metadata: ToolCallMetadata) => Promise<ToolCallResponse>;
 }
 
 export abstract class BaseTool {
+    /**
+     * Whether running the callback twice for the same call is harmless. Tools with external side effects (filing an
+     * issue, placing a request, notifying the admin) set this to false and are run at most once: if that attempt fails
+     * or times out the error goes back to the model, which can decide whether to try again.
+     */
+    public static readonly idempotent: boolean = true;
+
     public static isEnabled(): boolean {
         return true;
     }
@@ -33,6 +44,7 @@ export abstract class BaseTool {
     public static async fetchTextData(url: string): Promise<string> {
         const result = await fetch(url, {
             method: "GET",
+            signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
             headers: {
                 "User-Agent": HENNOS_USER_AGENT
             }
@@ -49,6 +61,7 @@ export abstract class BaseTool {
     public static async fetchJSONData<T = any>(url: string, headers?: Record<string, string>): Promise<T> {
         const result = await fetch(url, {
             method: "GET",
+            signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
             headers: {
                 ...headers,
                 "User-Agent": HENNOS_USER_AGENT
@@ -67,6 +80,7 @@ export abstract class BaseTool {
         Logger.debug(undefined, `postJSONData: ${JSON.stringify({ url, body, headers })}`);
         const result = await fetch(url, {
             method: "POST",
+            signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
             headers: {
                 ...headers,
                 "User-Agent": HENNOS_USER_AGENT,

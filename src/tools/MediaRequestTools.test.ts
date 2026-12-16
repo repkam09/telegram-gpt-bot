@@ -198,3 +198,12 @@ describe("sanitizeUrl", () => {
         expect(sanitizeUrl(undefined)).toBeUndefined();
     });
 });
+
+describe("idempotency", () => {
+    it("runs the tools that create a Lifeforce request at most once, and lets the read-only list retry", () => {
+        expect(EbookRequest.idempotent).toBe(false);
+        expect(AudiobookRequest.idempotent).toBe(false);
+        expect(SubtitleIssueReport.idempotent).toBe(false);
+        expect(ListMyMediaRequests.idempotent).toBe(true);
+    });
+});

@@ -238,6 +238,40 @@ export class Config {
         return process.env.OPENAI_API_KEY;
     }
 
+    /**
+     * Signing secret (whsec_...) of the OpenAI webhook endpoint that delivers `realtime.call.incoming` events.
+     * Without it the SIP endpoint rejects every request, since an unverified request could come from anyone.
+     */
+    static get OPENAI_WEBHOOK_SECRET(): string | false {
+        if (!process.env.OPENAI_WEBHOOK_SECRET) {
+            return false;
+        }
+
+        return process.env.OPENAI_WEBHOOK_SECRET;
+    }
+
+    static get OPENAI_REALTIME_MODEL(): string {
+        return process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-mini";
+    }
+
+    static get OPENAI_REALTIME_VOICE(): string {
+        return process.env.OPENAI_REALTIME_VOICE || "ash";
+    }
+
+    /** How long to wait after accepting a SIP call before opening its Realtime WebSocket. */
+    static get OPENAI_REALTIME_CONNECT_DELAY_MS(): number {
+        if (!process.env.OPENAI_REALTIME_CONNECT_DELAY_MS) {
+            return 1700;
+        }
+
+        const delay = parseInt(process.env.OPENAI_REALTIME_CONNECT_DELAY_MS);
+        if (Number.isNaN(delay) || delay < 0) {
+            throw new Error("Invalid OPENAI_REALTIME_CONNECT_DELAY_MS value");
+        }
+
+        return delay;
+    }
+
     static get TERRARIUM_ENABLED(): boolean {
         if (!process.env.TERRARIUM_ENABLED) {
             return false;

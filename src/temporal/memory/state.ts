@@ -40,19 +40,31 @@ export async function backfillStart(chatId: string, count: number): Promise<numb
 export async function nextChunk(chatId: string, after: number, size: number): Promise<MemoryMessage[]> {
     return Database.instance().messages.findMany({
         where: { chatId: Number(chatId), type: "text", role: { in: EXTRACTABLE_ROLES }, id: { gt: after } },
-        select: { id: true, role: true, content: true },
+        select: { id: true, role: true, content: true, datetime: true },
         orderBy: { id: "asc" },
         take: size,
     });
 }
 
-/** Chats with text messages newer than their watermark, or with no watermark yet (backfill). */
+/**
+ * Whitelisted chats with text messages newer than their watermark, or with no watermark yet (backfill).
+ * Chats without a whitelisted `User` row (spam, blocked or removed users) are never extracted.
+ */
 export async function chatsWithNewMessages(): Promise<string[]> {
     const db = Database.instance();
 
+    const whitelisted = await db.user.findMany({ where: { whitelisted: true }, select: { chatId: true } });
+    if (whitelisted.length === 0) {
+        return [];
+    }
+
     const latest = await db.messages.groupBy({
         by: ["chatId"],
-        where: { type: "text", role: { in: EXTRACTABLE_ROLES } },
+        where: {
+            type: "text",
+            role: { in: EXTRACTABLE_ROLES },
+            chatId: { in: whitelisted.map((user) => user.chatId) },
+        },
         _max: { id: true },
     });
 

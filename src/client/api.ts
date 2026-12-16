@@ -1,45 +1,16 @@
 import express, { Express, Request, Response } from "express";
-import path from "node:path";
 import { Logger } from "../singletons/logger";
 import { Config } from "../singletons/config";
-import { AgentResponseHandler } from "../response";
 import { TelegramWebhookInstance } from "./endpoints/telegram";
-import { SupabaseWebhookInstance } from "./endpoints/supabase";
-import { LegacyWebhookInstance } from "./endpoints/legacy";
 import { HennosRealtime } from "../realtime/sip";
 
 export class WebhookInstance {
     static _instance: Express;
-    static _streams: Map<string, { stream: Response, uuid: string }[]> = new Map();
-
-    static register(sessionId: string, socketId: string, stream: Response) {
-        if (!WebhookInstance._streams.has(sessionId)) {
-            WebhookInstance._streams.set(sessionId, []);
-        }
-
-        Logger.debug("WebhookInstance", `Registering stream for sessionId: ${sessionId}, socketId: ${socketId}`);
-        WebhookInstance._streams.get(sessionId)?.push({ stream, uuid: socketId });
-    }
-
-    static unregister(sessionId: string, socketId: string) {
-        const streams = WebhookInstance._streams.get(sessionId);
-        if (streams) {
-            Logger.debug("WebhookInstance", `Unregistering stream for sessionId: ${sessionId}, socketId: ${socketId}`);
-            WebhookInstance._streams.set(sessionId, streams.filter(s => s.uuid !== socketId));
-        }
-    }
-
-    static sockets(sessionId: string) {
-        Logger.debug("WebhookInstance", `Fetching sockets for sessionId: ${sessionId}`);
-        return WebhookInstance._streams.get(sessionId) || [];
-    }
 
     static instance(): Express {
         if (!WebhookInstance._instance) {
             Logger.info("WebhookInstance", "Creating new Express instance for Webhook API");
-            const app = express();
-            app.use(express.json());
-            WebhookInstance._instance = app;
+            WebhookInstance._instance = express();
         }
         return WebhookInstance._instance;
     }
@@ -54,11 +25,6 @@ export class WebhookInstance {
 
         const app = WebhookInstance.instance();
 
-        if (Config.HENNOS_DEVELOPMENT_MODE) {
-            Logger.info("WebhookInstance", "Hennos Webhook API running in development mode. Serving static files from /public.");
-            app.use(express.static(path.join(__dirname, "../../public")));
-        }
-
         app.get("/healthz", (req: Request, res: Response) => {
             return res.status(200).send("OK");
         });
@@ -67,74 +33,10 @@ export class WebhookInstance {
             TelegramWebhookInstance.init(app);
         }
 
-        if (Config.HENNOS_SUPABASE_ENABLED) {
-            SupabaseWebhookInstance.init(app);
-        }
+        // The SIP webhook signature is computed over the raw request body, so this route reads it as text
+        // and parses the JSON itself after the signature has been verified.
+        app.post("/hennos/realtime/sip", express.text({ type: "*/*" }), HennosRealtime.middleware());
 
-        // Enable the primary endpoints always
-        app.post("/hennos/realtime/sip", HennosRealtime.middleware());
-        LegacyWebhookInstance.init(app);
-
-        AgentResponseHandler.registerMessageListener("webhook", async (message: string, sessionId: string) => {
-            Logger.info("webhook", `Received webhook message: ${message} for sessionId: ${sessionId}`);
-
-            // Grab any listening response streams for this sessionId and send the message to them
-            const sockets = WebhookInstance.sockets(sessionId);
-            if (sockets) {
-                Logger.debug("webhook", `Found ${sockets.length} active streams for sessionId: ${sessionId}`);
-                for (const session of sockets) {
-                    if (!session.stream.writableEnded) {
-                        session.stream.write(`data: ${JSON.stringify({ role: "assistant", content: message })}\n\n`);
-                    } else {
-                        Logger.warn("webhook", `Stream ended for sessionId: ${sessionId}`);
-                    }
-                }
-            } else {
-                Logger.debug("webhook", `No active streams for sessionId: ${sessionId}`);
-            }
-        });
-
-        AgentResponseHandler.registerArtifactListener("webhook", async (filePath: string, sessionId: string, mime_type: string, description?: string | undefined) => {
-            Logger.info("webhook", `Received webhook artifact: ${filePath} for sessionId: ${sessionId} with mime_type: ${mime_type} and description: ${description}`);
-
-            // Grab any listening response streams for this sessionId and send the message to them
-            const sockets = WebhookInstance.sockets(sessionId);
-            if (sockets) {
-                Logger.debug("webhook", `Found ${sockets.length} active streams for sessionId: ${sessionId}`);
-                for (const session of sockets) {
-                    if (!session.stream.writableEnded) {
-                        session.stream.write(`data: ${JSON.stringify({ role: "assistant", artifact: { filePath, mime_type, description } })}\n\n`);
-                    } else {
-                        Logger.warn("webhook", `Stream ended for sessionId: ${sessionId}`);
-                    }
-                }
-            } else {
-                Logger.debug("webhook", `No active streams for sessionId: ${sessionId}`);
-            }
-        });
-
-        AgentResponseHandler.registerStatusListener("webhook", async (event: { type: string; payload?: unknown }, sessionId: string) => {
-            Logger.debug("webhook", `Received status update: ${JSON.stringify(event)} for sessionId: ${sessionId}`);
-
-            // Grab any listening response streams for this sessionId and send the message to them
-            const sockets = WebhookInstance.sockets(sessionId);
-            if (sockets) {
-                Logger.debug("webhook", `Found ${sockets.length} active streams for sessionId: ${sessionId}`);
-                for (const session of sockets) {
-                    if (!session.stream.writableEnded) {
-                        session.stream.write(`data: ${JSON.stringify({ role: "assistant", status: event })}\n\n`);
-                    } else {
-                        Logger.warn("webhook", `Stream ended for sessionId: ${sessionId}`);
-                    }
-                }
-            } else {
-                Logger.debug("webhook", `No active streams for sessionId: ${sessionId}`);
-            }
-
-        });
-
-
-        Logger.info("webhook", "Hennos Webhook API initialized");
         app.listen(Config.HENNOS_API_PORT, () => {
             Logger.info("webhook", `Hennos Webhook API server is listening on ${Config.HENNOS_API_PORT}`);
         });

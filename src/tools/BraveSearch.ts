@@ -1,6 +1,6 @@
 import { Logger } from "../singletons/logger";
 import type { HennosTool } from "../provider";
-import { BaseTool, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
+import { BaseTool, TOOL_HTTP_TIMEOUT_MS, ToolCallFunctionArgs, ToolCallMetadata, ToolCallResponse } from "./BaseTool";
 import { Config } from "../singletons/config";
 
 export class BraveSearch extends BaseTool {
@@ -102,6 +102,7 @@ export class BraveSearch extends BaseTool {
 
         const response = await fetch(`https://api.search.brave.com/res/v1/${args.resource}/search?${params}`, {
             method: "GET",
+            signal: AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS),
             headers: {
                 "Accept": "application/json",
                 "Accept-Encoding": "gzip",

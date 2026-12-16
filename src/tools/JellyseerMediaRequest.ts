@@ -6,6 +6,8 @@ import { signalLegacyWorkflowAdminExternalContext } from "../temporal/legacy/int
 import { resolveRequesterName } from "./requester";
 
 export class JellyseerMediaRequest extends BaseTool {
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         if (!Config.JELLYSEER_API_KEY) {
             return false;

@@ -68,6 +68,17 @@ describe("memory chat processing", () => {
         expect(await getWatermark(chatId)).toBe(ids[4]);
     });
 
+    it("passes each message's sent date to the extraction", async () => {
+        const sent = new Date("2025-03-14T12:00:00Z");
+        await testDb.db.messages.create({ data: { chatId: TEST_CHAT_ID, role: "user", content: "I am 31", datetime: sent } });
+
+        await processChat(chatId);
+
+        const [message] = extractMemories.mock.calls[0][2] as { content: string; datetime: Date }[];
+        expect(message.content).toBe("I am 31");
+        expect(message.datetime).toEqual(sent);
+    });
+
     it("backfills only the last N messages on the first run", async () => {
         vi.stubEnv("HENNOS_MEMORY_BACKFILL_MESSAGES", "3");
         const ids = await seed(6);
@@ -168,9 +179,27 @@ describe("memory chat processing", () => {
         expect(await chatsWithNewMessages()).toEqual([]);
 
         await seed(1);
+        await testDb.db.user.create({ data: { chatId: BigInt(OTHER_CHAT), firstName: "Other", whitelisted: true } });
         await seed(2, OTHER_CHAT); // never processed
+        await testDb.db.user.create({ data: { chatId: BigInt(99), firstName: "Images", whitelisted: true } });
         await testDb.db.messages.create({ data: { chatId: 99, role: "user", type: "image", content: "{}" } });
 
         expect((await chatsWithNewMessages()).sort()).toEqual([chatId, String(OTHER_CHAT)].sort());
+    });
+
+    it("does not list chats of users who are not whitelisted or have no user record", async () => {
+        await seed(2);
+        await testDb.db.user.create({ data: { chatId: BigInt(OTHER_CHAT), firstName: "Spammer", whitelisted: false } });
+        await seed(2, OTHER_CHAT);
+        await seed(2, 1234); // no User row at all
+
+        expect(await chatsWithNewMessages()).toEqual([chatId]);
+    });
+
+    it("lists nothing when no user is whitelisted", async () => {
+        await seed(2);
+        await testDb.db.user.update({ where: { chatId: BigInt(TEST_CHAT_ID) }, data: { whitelisted: false } });
+
+        expect(await chatsWithNewMessages()).toEqual([]);
     });
 });

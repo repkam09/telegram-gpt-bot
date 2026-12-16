@@ -33,9 +33,17 @@ type RealtimeCallIncomingEventData = {
 
 
 export class HennosRealtime {
-    private static client: OpenAI = new OpenAI({
-        apiKey: Config.OPENAI_API_KEY,
-    });
+    private static _client: OpenAI | null = null;
+
+    // Created on first use so that a missing OPENAI_API_KEY does not throw when this module is imported.
+    private static get client(): OpenAI {
+        if (!HennosRealtime._client) {
+            HennosRealtime._client = new OpenAI({
+                apiKey: Config.OPENAI_API_KEY,
+            });
+        }
+        return HennosRealtime._client;
+    }
 
     private static tokens: Map<
         string,
@@ -61,7 +69,7 @@ export class HennosRealtime {
             },
             {
                 role: "system",
-                content: `Your knowledge is based on the data your model was trained on, which has a cutoff date of October, 2023. The current date is ${new Date().toDateString()}.`,
+                content: `The current date is ${new Date().toDateString()}.`,
             },
         ];
 
@@ -93,24 +101,35 @@ export class HennosRealtime {
 
     public static middleware() {
         return async (req: Request, res: Response) => {
-            if (!req.body) {
+            const secret = Config.OPENAI_WEBHOOK_SECRET;
+            if (!secret) {
+                Logger.error("HennosRealtime", "OPENAI_WEBHOOK_SECRET is not set, rejecting SIP webhook request");
+                return res.status(503).send("SIP webhook is not configured");
+            }
+
+            if (typeof req.body !== "string" || req.body.length === 0) {
                 Logger.error("HennosRealtime", "Missing request body");
                 return res.status(400).send("Missing request body");
             }
 
-            if (!req.body.type) {
-                Logger.error("HennosRealtime", "Missing request type");
-                return res.status(400).send("Missing request type");
+            let event: RealtimeCallIncomingEvent;
+            try {
+                // Checks the webhook-signature header against the raw body (rejecting stale timestamps), then parses it.
+                event = await HennosRealtime.client.webhooks.unwrap(req.body, req.headers, secret) as unknown as RealtimeCallIncomingEvent;
+            } catch (err: unknown) {
+                const error = err instanceof Error ? err : new Error(String(err));
+                Logger.warn("HennosRealtime", `Rejected SIP webhook request: ${error.message}`);
+                return res.status(401).send("Invalid webhook signature");
             }
 
-            if (req.body.type !== "realtime.call.incoming") {
-                Logger.error("HennosRealtime", `Unsupported request type: ${req.body.type}`);
-                return res.status(400).send(`Unsupported request type: ${req.body.type}`);
+            if (event.type !== "realtime.call.incoming") {
+                Logger.error("HennosRealtime", `Unsupported request type: ${event.type}`);
+                return res.status(400).send(`Unsupported request type: ${event.type}`);
             }
 
-            Logger.info("HennosRealtime", `Received request: ${JSON.stringify(req.body)}`);
+            Logger.info("HennosRealtime", `Received request: ${JSON.stringify(event)}`);
 
-            const callId = req.body.data?.call_id;
+            const callId = event.data?.call_id;
             if (!callId) {
                 Logger.error("HennosRealtime", "Missing call_id");
                 return res.status(400).send("Missing call_id");
@@ -119,9 +138,7 @@ export class HennosRealtime {
             // TODO: Some way of looking up the phone number to associate with a workflowId
             const workflowId = createWorkflowId("sip", callId);
 
-            const body = req.body as RealtimeCallIncomingEvent;
-
-            await HennosRealtime.createRealtimeSIPSession(workflowId, body.data);
+            await HennosRealtime.createRealtimeSIPSession(workflowId, event.data);
             return res.status(200).json({ status: "ok" });
         };
     }
@@ -154,13 +171,13 @@ export class HennosRealtime {
         Logger.info(workflowId, `Accepting call_id: ${data.call_id}`);
         await HennosRealtime.client.realtime.calls.accept(data.call_id, {
             type: "realtime",
-            model: "gpt-realtime-mini",
+            model: Config.OPENAI_REALTIME_MODEL,
             instructions: HennosRealtime.promptRealtime(),
             tools: [TerminateCall.definition(), RealtimeBraveSearch.definition(), RealtimeWeatherLookup.definition()],
             tool_choice: "auto",
             audio: {
                 output: {
-                    voice: "ash",
+                    voice: Config.OPENAI_REALTIME_VOICE,
                 },
             },
         });
@@ -317,7 +334,7 @@ export class HennosRealtime {
                         Logger.error(workflowId, `SIP Error hanging up call_id ${data.call_id}: ${hangupErr}`);
                     });
             }
-        }, 1700);
+        }, Config.OPENAI_REALTIME_CONNECT_DELAY_MS);
     }
 
     private static sendToolResponse(socket: WebSocket, callId: string, result: object | Error): void {

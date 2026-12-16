@@ -39,6 +39,8 @@ All live in [src/temporal/](src/temporal/). Workflows are exported from [src/tem
 - Workflow ID is a JSON string: `{"platform": "...", "chatId": "...", "type": "legacy"}`. Build it with `createWorkflowId(platform, chatId)` in [interface.ts](src/temporal/legacy/interface.ts). **`chatId` must be numeric** (it is stored in `Messages.chatId`), and `parseWorkflowId` throws otherwise. `AgentResponseHandler` and tools recover the platform/chat by parsing this ID, so its shape is load-bearing.
 - Clients use the helpers in `interface.ts`: `signalLegacyWorkflowMessage` (signalWithStart, triggers a reply), `signalLegacyWorkflowExternalContext` / `signalLegacyWorkflowImageMessage` (write to the `Messages` table only, no reply), `signalLegacyWorkflowAdminExternalContext` (target `TELEGRAM_BOT_ADMIN`).
 - Loop: persist pending user messages → `classifyPromptComplexity` (picks the model tier; see below) → `legacyCompletion` → either broadcast/persist the answer, or run each requested tool with `legacyAction` in parallel and iterate. Conversation history is read from the `Messages` table, not held in workflow state; only tool call/response entries are kept in the workflow.
+- Messages that arrive while tools are running are not persisted until that turn has its answer (behind `patched("defer-pending-during-tool-loop")`), so they never land in the history ahead of the tool calls; they start the next turn.
+- A tool that throws becomes an `Error executing tool <name>: <message>` tool result for the model rather than failing the workflow.
 - An unrecoverable error in the loop broadcasts a generic error message and rethrows (fails the workflow). The next signalWithStart starts a fresh run.
 
 ## Activity Proxy Pattern
@@ -58,7 +60,7 @@ const { legacyCompletion, legacyAction } = proxyActivities<typeof activities>({
 });
 ```
 
-The classifier uses 1 minute / 3 attempts. Long activities can be wrapped with `withActivityHeartbeat` ([src/temporal/heartbeat.ts](src/temporal/heartbeat.ts)).
+Calls to tools with `idempotent = false` go through a second `legacyAction` proxy with `maximumAttempts: 1`, so a timeout or failure is reported to the model instead of repeating the side effect. The classifier uses 1 minute / 3 attempts. Long activities can be wrapped with `withActivityHeartbeat` ([src/temporal/heartbeat.ts](src/temporal/heartbeat.ts)).
 
 ## LLM Provider Abstraction
 
@@ -89,6 +91,8 @@ export class MyTool extends BaseTool {
 }
 ```
 
+Tools with external side effects (filing an issue, placing a request, notifying the admin) set `static readonly idempotent = false` so the workflow runs them at most once. Outbound HTTP from tools should use `AbortSignal.timeout(TOOL_HTTP_TIMEOUT_MS)` (30s, from `BaseTool`), and any request to a URL the model chose must go through `assertPublicUrl`/`fetchPublicUrl` in [src/common/network.ts](src/common/network.ts), which refuse non-http(s) schemes and private, loopback and link-local addresses.
+
 Register it in `LegacyTools` in [src/temporal/legacy/tools.ts](src/temporal/legacy/tools.ts). `availableTools()` filters by `isEnabled()` on every call, and `processDefinedToolCalls` in [src/tools/tools.ts](src/tools/tools.ts) dispatches by tool name. There is a single list; no second registration is needed. Add a lazy getter to `Config` for any API key.
 
 Tools that need to notify the owner use `signalLegacyWorkflowAdminExternalContext`. Name the user in those messages with `resolveRequesterName(workflowId)` ([tools/requester.ts](src/tools/requester.ts)), not the raw workflow ID: it returns the preferred name or first/last name (plus `@username`), falling back to `<platform> chat <chatId>` and then the workflow ID, and never throws.
@@ -101,12 +105,12 @@ The `memory` tool (`MemoryTool` + `tools/memory/MemoryFileStore.ts`) is a per-ch
 
 Memory writes happen only in a nightly batch, never in the live chat. Design and phases: the Hennos project doc `hennos-gated-memory-extraction-plan`.
 
-- `memoryBatchWorkflow` ([src/temporal/memory/](src/temporal/memory/)) runs from the `memory-batch` Temporal Schedule (created/deleted at startup in [hennos.ts](src/hennos.ts) by `HENNOS_MEMORY_EXTRACTION_ENABLED`). One activity lists chats with new messages, then one `processChatMemory` activity per chat (bounded concurrency) runs the gate, the extraction and the watermark update.
+- `memoryBatchWorkflow` ([src/temporal/memory/](src/temporal/memory/)) runs from the `memory-batch` Temporal Schedule (created/deleted at startup in [hennos.ts](src/hennos.ts) by `HENNOS_MEMORY_EXTRACTION_ENABLED`). One activity lists chats with new messages (only chats whose `User` row is `whitelisted`; spam/blocked users and chats with no `User` row, such as API or CLI sessions, are never extracted), then one `processChatMemory` activity per chat (bounded concurrency) runs the gate, the extraction and the watermark update.
 - `MemoryExtractionState` stores a per-chat watermark (`lastMessageId`). A chat with no row is backfilled from its last `HENNOS_MEMORY_BACKFILL_MESSAGES` messages. Messages are processed oldest first in chunks of `HENNOS_MEMORY_CHUNK_MESSAGES`, at most `HENNOS_MEMORY_MAX_CHUNKS` per chat per run.
 - Only messages of type `text` are extracted. Injected external context (email digests, feedback and notices sent to the admin chat, audio file transcripts) is stored with type `context` by `signalLegacyWorkflowExternalContext`; chat history and the classifier treat it like text, but the nightly extraction ignores it because it is not the user's own words.
-- The gate ([gate.ts](src/temporal/memory/gate.ts)) asks the decision model (`LITELLM_DECISION_MODEL`, the same one the classifier uses) whether a chunk holds anything durable, a correction or a forget request; a gate error stops that chat for the night and keeps its watermark. A likely secret does not skip a chunk (that would drop its other facts for good); the extraction prompt enforces never-store and the run is logged with a `+secret_flagged` reason. Extraction ([extract.ts](src/temporal/memory/extract.ts)) runs a bounded tool loop on the low tier with the `memory` tool; the prompt holds the filing rules and the never-store list.
+- The gate ([gate.ts](src/temporal/memory/gate.ts)) asks the decision model (`LITELLM_DECISION_MODEL`, the same one the classifier uses) whether a chunk holds anything durable, a correction or a forget request; a gate error stops that chat for the night and keeps its watermark. A likely secret does not skip a chunk (that would drop its other facts for good); the extraction prompt enforces never-store and the run is logged with a `+secret_flagged` reason. Extraction ([extract.ts](src/temporal/memory/extract.ts)) runs a bounded tool loop on the low tier with the `memory` tool; the prompt ([prompt.ts](src/temporal/memory/prompt.ts)) holds the filing rules and the never-store list. The transcript gives each message's sent date (`[YYYY-MM-DD] role: text`) and today's date, because backfilled chunks can be months old: the prompt asks for `(as of Mon YYYY)` on time-sensitive facts and a birth year instead of an age. The gate input carries no dates. The file size limits the prompt states come from `MAX_VIEW_CHARS` / `MAX_FILE_BYTES` in `MemoryFileStore`.
 - Feature flag: `HENNOS_MEMORY_EXTRACTION_ENABLED` is off by default and, like the other flags, only the exact string `"true"` enables it. Disabling deletes the schedule on next startup and leaves files and watermarks untouched.
-- **Exposure** (`HENNOS_MEMORY_ENABLED`, default off) changes only what the chat sees; it never writes. When on: (1) `buildMemoryContext` ([memoryContext.ts](src/tools/memory/memoryContext.ts)) adds a stable `<memory>` block to the system prompt (usage rules, `profile.md` + `preferences.md` within a budget, an index of the other files with their frontmatter descriptions); it only changes when the nightly run edits a file, so provider prompt caching is undisturbed. (2) `MemoryReadTool` registers a read-only `memory` tool whose callback rejects every command but `view`. (3) The chat window becomes extraction-aware ([window.ts](src/temporal/memory/window.ts)): last 15 messages plus anything newer than the watermark, capped at 100 (no extraction means the window stays at 100). (4) With a decision model set, the classifier makes a **separate, parallel** decision call with one yes/no predicate per candidate file (newest 30 with a description), so a refusal, timeout or error there can never change the model tier; files over 0.5, at most 3, are prepended to the latest user message inside `<memory-files>` (not a system message, so the stable system prompt and history stay cacheable) ([memorySelection.ts](src/temporal/legacy/activities/memorySelection.ts)). Any failure injects nothing.
+- **Exposure** (`HENNOS_MEMORY_ENABLED`, default off) changes only what the chat sees; it never writes. When on: (1) `buildMemoryContext` ([memoryContext.ts](src/tools/memory/memoryContext.ts)) adds a stable `<memory>` block to the system prompt (usage rules, `profile.md` + `preferences.md` within a budget, an index of the other files with their frontmatter descriptions); it only changes when the nightly run edits a file, so provider prompt caching is undisturbed. (2) `MemoryReadTool` registers a read-only `memory` tool whose callback rejects every command but `view`. (3) The chat window becomes extraction-aware ([window.ts](src/temporal/memory/window.ts)): last 15 messages plus anything newer than the watermark, capped at 100 (no extraction means the window stays at 100). (4) The Telegram `/memory` and `/forget` commands work and appear in the bot's command menu and `/help`; while the flag is off they answer as unknown commands, so users never see memory the nightly run has written. (5) With a decision model set, the classifier makes a **separate, parallel** decision call with one yes/no predicate per candidate file (newest 30 with a description), so a refusal, timeout or error there can never change the model tier; files over 0.5, at most 3, are prepended to the latest user message inside `<memory-files>` (not a system message, so the stable system prompt and history stay cacheable) ([memorySelection.ts](src/temporal/legacy/activities/memorySelection.ts)). Any failure injects nothing.
 - Review helper: `npm run script:memory -- dump|run|state <chatId>` prints a chat's memory files, runs the gate and extraction for one chat now (this writes memory and moves the watermark), or prints the watermark.
 - Schedule tuning: `HENNOS_MEMORY_SCHEDULE_CRON`, `HENNOS_MEMORY_SCHEDULE_TZ`, `HENNOS_MEMORY_CONCURRENCY`.
 
@@ -114,8 +118,8 @@ Memory writes happen only in a nightly batch, never in the live chat. Design and
 
 All clients live in [src/client/](src/client/); initialisation is gated by flags in [src/hennos.ts](src/hennos.ts).
 
-- **Telegram** (`telegram.ts` + `legacy/legacy.ts`): polling by default, webhook mode when `HENNOS_API_ENABLED` and `TELEGRAM_BOT_WEBHOOK_EXTERNAL` are set. `TelegramInstance` handles the whitelist (`User.whitelisted`, skipped in development mode) and delegates every message type to `TelegramLegacyInstance`, which handles **private chats only**. Commands are in `legacy/commands.ts`.
-- **REST/SSE API** (`api.ts`, `endpoints/`): Express on `HENNOS_API_PORT`. Routes: `/healthz`, Telegram webhook, `/legacy/conversation/:sessionId/{message,stream}`, `/hennos/realtime/sip` (OpenAI Realtime SIP voice calls, which do not use Temporal), plus Supabase login/auth when `HENNOS_SUPABASE_ENABLED`. The session ID must be numeric because it becomes the legacy `chatId`.
+- **Telegram** (`telegram.ts` + `legacy/legacy.ts`): polling by default, webhook mode when `HENNOS_API_ENABLED` and `TELEGRAM_BOT_WEBHOOK_EXTERNAL` are set. `TelegramInstance` handles the whitelist (`User.whitelisted`, skipped in development mode) and delegates every message type to `TelegramLegacyInstance`, which handles **private chats only**. Commands (`/help`, `/memory`, `/forget`, `/reset`) are in `legacy/commands.ts`; `/reset` and `/forget all` need a `confirm` argument. Replies are converted from Markdown to Telegram HTML and split on paragraph/code-fence boundaries by [telegramFormat.ts](src/client/telegramFormat.ts), falling back to plain text if Telegram rejects the markup.
+- **HTTP API** (`api.ts`, `endpoints/`): Express on `HENNOS_API_PORT`. Routes: `/healthz`, the Telegram webhook, and `/hennos/realtime/sip` (OpenAI Realtime SIP voice calls, which do not use Temporal). The SIP route reads the raw body and verifies OpenAI's webhook signature with `OPENAI_WEBHOOK_SECRET`; without the secret it rejects every request. There are no chat endpoints: chat IDs are not namespaced by platform, so an unauthenticated chat API would expose other platforms' conversations.
 - **CLI** (`cli.ts`, `npm run start:cli`): development mode only; uses platform `cli` and a fixed chatId of `0`.
 
 ### Response Handling
@@ -131,7 +135,7 @@ AgentResponseHandler.registerMessageListener(
 );
 ```
 
-Workflows call the `broadcastLegacyAgentMessage` activity, which parses the platform out of the workflow ID and calls that platform's listener. Registered platforms: `legacy` (Telegram), `webhook` (SSE streams), `cli`. A missing listener only logs a warning. **A new client must register listeners and use a matching platform string in its workflow IDs.** Listeners are in-memory, so they only work in the process that runs the activity.
+Workflows call the `broadcastLegacyAgentMessage` activity, which parses the platform out of the workflow ID and calls that platform's listener. Registered platforms: `legacy` (Telegram), `cli`. A missing listener only logs a warning. **A new client must register listeners and use a matching platform string in its workflow IDs.** Listeners are in-memory, so they only work in the process that runs the activity.
 
 ## Database Patterns
 
@@ -176,11 +180,12 @@ Key vars:
 - `LITELLM_BASE_URL`, `LITELLM_API_KEY`, `LITELLM_LLM` - LiteLLM proxy and the model (with context size) used for the high tier
 - `HENNOS_TOOL_DEPTH` - max tool-call iterations before the model is forced to answer
 - `HENNOS_{TELEGRAM,API,GMAIL,SUPABASE,MEMORY,MEMORY_EXTRACTION}_ENABLED` - feature flags (off unless exactly `"true"`)
-- `HENNOS_DEVELOPMENT_MODE` - skips the whitelist, enables CLI and static `public/` files
+- `HENNOS_DEVELOPMENT_MODE` - skips the whitelist, enables the CLI client
 - `TEMPORAL_HOST/PORT/NAMESPACE/TASK_QUEUE/API_KEY/USE_TLS` - Temporal connection (Temporal Cloud supported)
 - `LIFEFORCE_BASE_URL`, `LIFEFORCE_AUTH_TOKEN` - repka-lifeforce media request tracker used by the audiobook/ebook/subtitle tools
 - `TELEGRAM_BOT_KEY`, `TELEGRAM_BOT_ADMIN` - bot token and the admin chat that receives notifications
 - `DATABASE_URL` - SQLite path
+- `OPENAI_API_KEY`, `OPENAI_WEBHOOK_SECRET`, `OPENAI_REALTIME_{MODEL,VOICE,CONNECT_DELAY_MS}` - Realtime SIP voice calls
 
 ## Testing
 

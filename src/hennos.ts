@@ -71,5 +71,14 @@ async function start() {
     return HennosTemporalWorker.init();
 }
 
-// Kick off the async function
-start();
+// A stray rejection should be logged, not take down the Telegram client and the Temporal worker with it.
+process.on("unhandledRejection", (reason: unknown) => {
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    Logger.error("Hennos", `Unhandled promise rejection: ${error.message}`, error);
+});
+
+start().catch((err: unknown) => {
+    const error = err instanceof Error ? err : new Error(String(err));
+    Logger.error("Hennos", `Hennos failed to start or the Temporal worker stopped: ${error.message}`, error);
+    process.exit(1);
+});

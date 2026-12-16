@@ -98,6 +98,9 @@ async function bookCallback(kind: "ebook" | "audiobook", workflowId: string, arg
 }
 
 export class EbookRequest extends BaseTool {
+    // Creates a request in Lifeforce: a retry after a timeout could file it twice.
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         return isLifeforceRequestsEnabled();
     }
@@ -112,6 +115,9 @@ export class EbookRequest extends BaseTool {
 }
 
 export class AudiobookRequest extends BaseTool {
+    // Creates a request in Lifeforce: a retry after a timeout could file it twice.
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         return isLifeforceRequestsEnabled();
     }
@@ -126,6 +132,9 @@ export class AudiobookRequest extends BaseTool {
 }
 
 export class SubtitleIssueReport extends BaseTool {
+    // Creates a request in Lifeforce: a retry after a timeout could file it twice.
+    public static readonly idempotent = false;
+
     public static isEnabled(): boolean {
         return isLifeforceRequestsEnabled();
     }

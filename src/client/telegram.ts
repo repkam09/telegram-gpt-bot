@@ -5,6 +5,7 @@ import { Logger } from "../singletons/logger";
 import { createReadStream } from "node:fs";
 import { Database } from "../database";
 import { TelegramLegacyInstance } from "./legacy/legacy";
+import { markdownToTelegramHtml, splitMessage, TELEGRAM_CHUNK_LIMIT } from "./telegramFormat";
 
 type ChatAction = Parameters<TelegramBot["sendChatAction"]>[1];
 type SendMessageOptions = Omit<SendMessageParams, "chat_id" | "text">;
@@ -46,7 +47,11 @@ export class TelegramInstance {
         bot.on("edited_message_text", (msg) => TelegramInstance.validateWhitelist(msg, TelegramLegacyInstance.handleLegacyNoOpMessage));
 
         // Special case for stickers, since we want to attempt to re-upload them as photos if they are sent as stickers, no whitelist check
-        bot.on("sticker", TelegramInstance.handleTelegramStickerMessage);
+        bot.on("sticker", (msg) => {
+            TelegramInstance.handleTelegramStickerMessage(msg).catch((err: unknown) => {
+                Logger.error("telegram", `Error handling Telegram sticker message: ${err}`);
+            });
+        });
 
         bot.on("polling_error", (error: Error) => {
             Logger.error("telegram", `Telegram polling error: ${error.message}`, error);
@@ -59,6 +64,22 @@ export class TelegramInstance {
             }
         });
 
+        // The memory commands only appear once memory is exposed to users (HENNOS_MEMORY_ENABLED).
+        const memoryCommands = Config.HENNOS_MEMORY_ENABLED
+            ? [
+                { command: "memory", description: "See what Hennos remembers about you" },
+                { command: "forget", description: "Delete a memory, or all of them" },
+            ]
+            : [];
+
+        bot.setMyCommands([
+            { command: "help", description: "What Hennos can do" },
+            ...memoryCommands,
+            { command: "reset", description: "Clear your conversation history" },
+        ]).catch((err: unknown) => {
+            Logger.warn("telegram", `Unable to register Telegram bot commands: ${err}`);
+        });
+
         Logger.debug("telegram", "Registered Telegram message handlers.");
     }
 
@@ -68,24 +89,36 @@ export class TelegramInstance {
         });
     }
 
+    // node-telegram-bot-api ignores the promise a listener returns, so any rejection that escapes here becomes an
+    // unhandled rejection. Catch everything, log it and let the user know their message was not handled.
     private static async validateWhitelist(msg: Message, handler: (msg: Message) => Promise<void>): Promise<void> {
         if (!msg.from) {
             return;
         }
 
-        if (Config.HENNOS_DEVELOPMENT_MODE) {
-            Logger.debug("telegram", `Development mode enabled, skipping whitelist check for user ${msg.from.id}`);
-            return handler(msg);
-        }
+        let whitelisted = false;
+        try {
+            if (Config.HENNOS_DEVELOPMENT_MODE) {
+                Logger.debug("telegram", `Development mode enabled, skipping whitelist check for user ${msg.from.id}`);
+                whitelisted = true;
+            } else {
+                whitelisted = await TelegramInstance.isUserWhitelisted(msg.from.id);
+            }
 
-        // Check if the user is whitelisted in the database
-        const isWhitelisted = await TelegramInstance.isUserWhitelisted(msg.from.id);
-        if (!isWhitelisted) {
-            Logger.debug("telegram", `User ${msg.from.id} is not whitelisted`);
-            return;
-        }
+            if (!whitelisted) {
+                Logger.debug("telegram", `User ${msg.from.id} is not whitelisted`);
+                return;
+            }
 
-        return handler(msg);
+            await handler(msg);
+        } catch (err: unknown) {
+            const error = err instanceof Error ? err : new Error(String(err));
+            Logger.error("telegram", `Error handling Telegram message ${msg.message_id} from chatId ${msg.chat.id}: ${error.message}`, error);
+
+            if (whitelisted) {
+                await TelegramInstance.sendMessageWrapper(String(msg.chat.id), "Sorry, something went wrong while handling that message. Please try again in a moment.").catch(() => undefined);
+            }
+        }
     }
 
     public static async sendMessageWrapper(chatId: string, content: string, options: SendMessageOptions = {}) {
@@ -99,24 +132,19 @@ export class TelegramInstance {
             return;
         }
 
-        if (content.length < 4000) {
-            Logger.debug("telegram", `Sending Telegram message of length ${content.length} to chatId ${chatId}`);
-            return TelegramInstance.sendTelegramMessageWithRetry(chatId, content, options);
-        }
-
-
-        const chunks = chunkSubstr(content, 4000);
-        Logger.debug("telegram", `Message length ${content.length} exceeds 4000 characters, splitting into ${chunks.length} chunks.`);
-        for (let i = 0; i < chunks.length; i++) {
-            Logger.debug("telegram", `Sending chunk ${i + 1} of ${chunks.length}, length ${chunks[i].length} to chatId ${chatId}`);
-            await TelegramInstance.sendTelegramMessageWithRetry(chatId, chunks[i], options);
+        const chunks = splitMessage(content, TELEGRAM_CHUNK_LIMIT);
+        Logger.debug("telegram", `Sending Telegram message of length ${content.length} to chatId ${chatId} in ${chunks.length} chunk(s)`);
+        for (const chunk of chunks) {
+            await TelegramInstance.sendTelegramMessageWithRetry(chatId, chunk, options);
         }
     }
 
+    // Sends the chunk as Telegram HTML converted from the model's Markdown. If Telegram rejects the markup, the
+    // chunk is sent again as plain text so the user still gets the message.
     private static async sendTelegramMessageWithRetry(chatId: string, content: string, options: SendMessageOptions) {
         const bot = TelegramInstance.instance();
         try {
-            await bot.sendMessage(chatId, content, { ...options, parse_mode: "Markdown" });
+            await bot.sendMessage(chatId, markdownToTelegramHtml(content), { ...options, parse_mode: "HTML" });
         } catch (err1: unknown) {
             try {
                 await bot.sendMessage(chatId, content, { ...options, parse_mode: undefined });
@@ -200,15 +228,4 @@ export class TelegramInstance {
             Logger.error(workflowId, `Error handling Telegram sticker message with file_id: ${msg.sticker.file_id}.`, error);
         }
     }
-}
-
-function chunkSubstr(str: string, size: number) {
-    const numChunks = Math.ceil(str.length / size);
-    const chunks = new Array(numChunks);
-
-    for (let i = 0, o = 0; i < numChunks; ++i, o += size) {
-        chunks[i] = str.substr(o, size);
-    }
-
-    return chunks;
 }

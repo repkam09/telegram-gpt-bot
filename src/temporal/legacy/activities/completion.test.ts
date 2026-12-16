@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MockActivityEnvironment } from "@temporalio/testing";
-import { prependToLatestUserMessage, legacyCompletion, legacyCompletionPromptTemplate, loadCompletionContextImage } from "./completion";
+import { getSizedChatContext, prependToLatestUserMessage, legacyCompletion, legacyCompletionPromptTemplate, loadCompletionContextImage } from "./completion";
+import { encoding_for_model } from "tiktoken";
+import type { CompletionContextEntry } from "../../../provider";
 import { createWorkflowId } from "../interface";
 import { MemoryFileStore } from "../../../tools/memory/MemoryFileStore";
 import { createTestDatabase, TEST_CHAT_ID, TestDatabase } from "../../../../tests/helpers/database";
@@ -126,8 +128,28 @@ describe("legacyCompletion", () => {
 
         expect(await complete()).toEqual({
             __type: "action",
-            payload: [{ name: "weather", input: { city: "Rochester" }, id: "call-1" }],
+            payload: [{ name: "weather", input: { city: "Rochester" }, id: "call-1", idempotent: true }],
         });
+    });
+
+    it("marks calls to tools with side effects as not idempotent", async () => {
+        availableTools.mockReturnValue([
+            { idempotent: true, definition: () => ({ type: "function", function: { name: "weather" } }) },
+            { idempotent: false, definition: () => ({ type: "function", function: { name: "file_issue" } }) },
+        ]);
+        modelCompletion.mockResolvedValue({
+            __type: "tool",
+            payload: [
+                { name: "weather", input: {}, id: "call-1" },
+                { name: "file_issue", input: {}, id: "call-2" },
+            ],
+        });
+
+        const result = await complete();
+        expect(result.__type === "action" && result.payload.map((call) => [call.name, call.idempotent])).toEqual([
+            ["weather", true],
+            ["file_issue", false],
+        ]);
     });
 
     it("fails with InvalidModelResponse when the provider returns something unexpected", async () => {
@@ -348,5 +370,53 @@ describe("legacyCompletionPromptTemplate", () => {
 describe("loadCompletionContextImage", () => {
     it("returns null for a file that does not exist", async () => {
         expect(await loadCompletionContextImage({ local: "/definitely/not/here.png", mime: "image/png" })).toBeNull();
+    });
+});
+
+describe("getSizedChatContext", () => {
+    const encoder = encoding_for_model("gpt-4o-mini");
+    const tokens = (text: string) => encoder.encode(text).length;
+    const system: CompletionContextEntry[] = [{ role: "system", content: "You are a helpful assistant." }];
+
+    function history(): CompletionContextEntry[] {
+        return [
+            { role: "user", content: "The first message, which is the oldest one in the conversation." },
+            { role: "assistant", content: "A reply to the first message." },
+            { role: "user", content: "The second question." },
+            { role: "assistant", content: "The second answer." },
+        ];
+    }
+
+    it("keeps every message when the history fits", async () => {
+        const prompt = history();
+        const result = await getSizedChatContext("test", system, prompt, 10_000);
+        expect(result).toEqual(history());
+    });
+
+    it("drops the oldest messages, in place, until the history fits exactly", async () => {
+        const all = history();
+        const systemTokens = tokens("You are a helpful assistant.");
+        const lastTwo = tokens("The second question.") + tokens("The second answer.");
+
+        const prompt = history();
+        const result = await getSizedChatContext("test", system, prompt, systemTokens + lastTwo);
+
+        expect(result).toBe(prompt);
+        expect(result).toEqual(all.slice(2));
+    });
+
+    it("counts an image entry as a fixed estimate", async () => {
+        const prompt: CompletionContextEntry[] = [
+            { role: "user", image: { local: "/tmp/a.png", mime: "image/png" }, encoded: { __type: "b64_image", data: "AAAA" } },
+            { role: "user", content: "What is in this picture?" },
+        ];
+        const limit = tokens("You are a helpful assistant.") + tokens("What is in this picture?") + 1027;
+
+        const result = await getSizedChatContext("test", system, prompt, limit);
+        expect(result).toEqual([{ role: "user", content: "What is in this picture?" }]);
+    });
+
+    it("throws when even an empty history does not fit with the system prompt", async () => {
+        await expect(getSizedChatContext("test", system, history(), 1)).rejects.toThrow(/Chat context cleanup failed/);
     });
 });

@@ -6,6 +6,8 @@ export type LegacyActionResponse = {
         name: string;
         input: Record<string, string>;
         id: string;
+        /** False for tools with external side effects; the workflow runs those with a single attempt. Absent means true. */
+        idempotent?: boolean;
     }[];
 }
 
