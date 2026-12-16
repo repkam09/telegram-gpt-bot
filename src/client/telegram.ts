@@ -6,6 +6,9 @@ import { createReadStream } from "node:fs";
 import { Database } from "../database";
 import { TelegramLegacyInstance } from "./legacy/legacy";
 import { markdownToTelegramHtml, splitMessage, TELEGRAM_CHUNK_LIMIT } from "./telegramFormat";
+import { TELEGRAM_WEBHOOK_SECRET } from "./endpoints/telegramSecret";
+import { REDACTED } from "../common/redact";
+import { isSipPairingAvailable } from "../realtime/pairing";
 
 type ChatAction = Parameters<TelegramBot["sendChatAction"]>[1];
 type SendMessageOptions = Omit<SendMessageParams, "chat_id" | "text">;
@@ -23,10 +26,15 @@ export class TelegramInstance {
 
         const bot = new TelegramBot(Config.TELEGRAM_BOT_KEY);
         if (Config.HENNOS_API_ENABLED && Config.TELEGRAM_BOT_WEBHOOK_EXTERNAL) {
-            Logger.info("telegram", `Starting Telegram Bot in Webhook mode: ${Config.TELEGRAM_BOT_WEBHOOK_EXTERNAL}/bot${Config.TELEGRAM_BOT_KEY}`);
+            Logger.info("telegram", `Starting Telegram Bot in Webhook mode: ${Config.TELEGRAM_BOT_WEBHOOK_EXTERNAL}/bot${REDACTED}`);
 
-            // This is the external URL that Telegram will use to send updates to our webhook.
-            bot.setWebHook(`${Config.TELEGRAM_BOT_WEBHOOK_EXTERNAL}/bot${Config.TELEGRAM_BOT_KEY}`);
+            // This is the external URL that Telegram will use to send updates to our webhook. The secret token is
+            // echoed back on every request and checked by the webhook endpoint.
+            bot.setWebHook(`${Config.TELEGRAM_BOT_WEBHOOK_EXTERNAL}/bot${Config.TELEGRAM_BOT_KEY}`, {
+                secret_token: TELEGRAM_WEBHOOK_SECRET,
+            }).catch((err: unknown) => {
+                Logger.error("telegram", `Unable to register Telegram webhook: ${err}`);
+            });
         } else {
             Logger.info("telegram", "Starting Telegram Bot in Polling mode");
             bot.deleteWebHook();
@@ -72,9 +80,14 @@ export class TelegramInstance {
             ]
             : [];
 
+        const phoneCommands = isSipPairingAvailable()
+            ? [{ command: "phone", description: "Pair your phone number for calls" }]
+            : [];
+
         bot.setMyCommands([
             { command: "help", description: "What Hennos can do" },
             ...memoryCommands,
+            ...phoneCommands,
             { command: "reset", description: "Clear your conversation history" },
         ]).catch((err: unknown) => {
             Logger.warn("telegram", `Unable to register Telegram bot commands: ${err}`);

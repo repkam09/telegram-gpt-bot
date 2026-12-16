@@ -22,6 +22,16 @@ model User {
   experimental  Boolean @default(false)
 }
 
+// A phone number a Telegram user verified by sharing their own contact (/phone). Inbound SIP calls are only
+// accepted from a paired number whose user is whitelisted. phoneNumber is digits only, country code included.
+model PhonePairing {
+  phoneNumber String   @id
+  chatId      BigInt
+  createdAt   DateTime @default(now())
+
+  @@index([chatId])
+}
+
 model UserBYOK {
   chatId   BigInt   @id
   key      String

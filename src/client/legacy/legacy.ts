@@ -7,6 +7,7 @@ import { Logger } from "../../singletons/logger";
 import { Config } from "../../singletons/config";
 import { generateTranscription } from "../../singletons/transcription";
 import { handleCommand } from "./commands";
+import { handlePhonePairingContact } from "./phone";
 import { AgentResponseHandler, StatusListenerEventType } from "../../response";
 
 const TelegramStatusEvents: string[] = ["typing", "upload_photo", "record_video", "upload_video", "record_voice", "upload_voice", "upload_document", "find_location", "record_video_note", "upload_video_note"];
@@ -214,6 +215,13 @@ export class TelegramLegacyInstance {
         }
 
         const { author, workflowId } = await TelegramLegacyInstance.workflowLegacySignalArguments(msg);
+
+        // A contact shared right after /phone pairs the number for SIP calls instead of becoming chat context.
+        const pairing = await handlePhonePairingContact(workflowId, String(msg.chat.id), msg.from.id, msg.contact);
+        if (pairing) {
+            return TelegramInstance.sendMessageWrapper(String(msg.chat.id), pairing.text, pairing.replyMarkup ? { reply_markup: pairing.replyMarkup } : {});
+        }
+
         const payload = `<contact><first_name>${msg.contact.first_name}</first_name><last_name>${msg.contact.last_name || ""}</last_name><user_id>${msg.contact.user_id || ""}</user_id><vcard>${msg.contact.vcard || ""}</vcard><phone_number>${msg.contact.phone_number}</phone_number></contact>`;
         return signalLegacyWorkflowExternalContext(workflowId, author, payload);
     }

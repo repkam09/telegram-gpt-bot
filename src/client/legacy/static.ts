@@ -1,4 +1,5 @@
 import { Config } from "../../singletons/config";
+import { isSipPairingAvailable } from "../../realtime/pairing";
 
 export function getStartMessage(): string {
     const commands = Config.HENNOS_MEMORY_ENABLED
@@ -19,7 +20,7 @@ Hennos supports the following features for whitelisted users:
 - GPS location based context (if the user sends a location, the bot will take that into account in future conversation).
 
 Commands:
-${commands}
+${commands}${isSipPairingAvailable() ? "\n- /phone pairs your phone number so Hennos answers when you call it; /phone remove unpairs it." : ""}
 - /help shows this message.
 
 For more information check out the [GitHub repository](https://github.com/repkam09/telegram-gpt-bot).
