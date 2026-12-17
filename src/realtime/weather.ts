@@ -1,10 +1,10 @@
-import { RealtimeFunctionTool } from "openai/resources/realtime/realtime";
+import type { FunctionTool } from "openai/resources/live/live";
 import { Logger } from "../singletons/logger";
 import { OpenWeatherMapLookupTool } from "../tools/OpenWeatherMapLookupTool";
 import { ToolCallFunctionArgs } from "../tools/BaseTool";
 
 export class RealtimeWeatherLookup {
-    public static definition(): RealtimeFunctionTool {
+    public static definition(): FunctionTool {
         return {
             type: "function",
             name: "open_weather_map_lookup",

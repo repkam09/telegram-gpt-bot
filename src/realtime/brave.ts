@@ -1,9 +1,9 @@
-import { RealtimeFunctionTool } from "openai/resources/realtime/realtime";
+import type { FunctionTool } from "openai/resources/live/live";
 import { Logger } from "../singletons/logger";
 import { BraveSearch } from "../tools/BraveSearch";
 
 export class RealtimeBraveSearch {
-    public static definition(): RealtimeFunctionTool {
+    public static definition(): FunctionTool {
         return {
             type: "function",
             name: "brave_search",
