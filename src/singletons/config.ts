@@ -229,7 +229,7 @@ export class Config {
         return process.env.LITELLM_IMAGE_MODEL;
     }
 
-    /** Only used by the OpenAI Realtime SIP voice call handler. Chat, audio and images all go through LiteLLM. */
+    /** Only used by the OpenAI GPT-Live SIP voice call handler. Chat, audio and images all go through LiteLLM. */
     static get OPENAI_API_KEY(): string {
         if (!process.env.OPENAI_API_KEY) {
             throw new Error("Missing OPENAI_API_KEY");
@@ -239,7 +239,7 @@ export class Config {
     }
 
     /**
-     * Signing secret (whsec_...) of the OpenAI webhook endpoint that delivers `realtime.call.incoming` events.
+     * Signing secret (whsec_...) of the OpenAI webhook endpoint that delivers `live.transport.incoming` events.
      * Without it the SIP endpoint rejects every request, since an unverified request could come from anyone.
      */
     static get OPENAI_WEBHOOK_SECRET(): string | false {
@@ -250,15 +250,21 @@ export class Config {
         return process.env.OPENAI_WEBHOOK_SECRET;
     }
 
-    static get OPENAI_REALTIME_MODEL(): string {
-        return process.env.OPENAI_REALTIME_MODEL || "gpt-realtime-mini";
+    /** The GPT-Live model that answers SIP calls. */
+    static get OPENAI_LIVE_MODEL(): string {
+        return process.env.OPENAI_LIVE_MODEL || "gpt-live-1";
+    }
+
+    /** The Responses model GPT-Live delegates tool calls (search, weather, hang up) to during a SIP call. */
+    static get OPENAI_LIVE_DELEGATION_MODEL(): string {
+        return process.env.OPENAI_LIVE_DELEGATION_MODEL || "gpt-5.4-mini";
     }
 
     static get OPENAI_REALTIME_VOICE(): string {
         return process.env.OPENAI_REALTIME_VOICE || "ash";
     }
 
-    /** How long to wait after accepting a SIP call before opening its Realtime WebSocket. */
+    /** How long to wait after accepting a SIP call before attaching its GPT-Live sideband WebSocket. */
     static get OPENAI_REALTIME_CONNECT_DELAY_MS(): number {
         if (!process.env.OPENAI_REALTIME_CONNECT_DELAY_MS) {
             return 1700;

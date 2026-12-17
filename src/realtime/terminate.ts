@@ -1,9 +1,8 @@
-import { RealtimeFunctionTool } from "openai/resources/realtime/realtime";
-import { WebSocket } from "ws";
+import type { FunctionTool } from "openai/resources/live/live";
 import { Logger } from "../singletons/logger";
 
 export class TerminateCall {
-    public static definition(): RealtimeFunctionTool {
+    public static definition(): FunctionTool {
         return {
             type: "function",
             name: "terminate_session",
@@ -22,28 +21,10 @@ export class TerminateCall {
         };
     }
 
-    public static async callback(
-        workflowId: string,
-        socket: WebSocket,
-        callId: string,
-        args: Record<string, string>
-    ): Promise<void> {
-        // Log the reason for ending the call
-        if (args.reason) {
-            Logger.info(workflowId, `SIP Ending call_id ${callId}: ${args.reason}`);
-        } else {
-            Logger.info(workflowId, `SIP Ending call_id ${callId} with no reason provided`);
-        }
-        // Acknowledge the function call
-        socket.send(
-            JSON.stringify({
-                type: "conversation.item.create",
-                item: {
-                    type: "function_call_output",
-                    call_id: callId,
-                    output: "terminate_session",
-                },
-            })
-        );
+    /** Logs why the call is ending. The caller hangs up the session once this tool's output has been sent. */
+    public static async callback(workflowId: string, sessionId: string, args: Record<string, unknown>): Promise<object> {
+        const reason = typeof args.reason === "string" && args.reason ? args.reason : "no reason provided";
+        Logger.info(workflowId, `SIP Ending session ${sessionId}: ${reason}`);
+        return { status: "ending_call" };
     }
 }
