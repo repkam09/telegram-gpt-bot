@@ -1,6 +1,7 @@
 import path from "node:path";
 import mimetype from "mime-types";
 import { Message, MessageOriginChannel, MessageOriginChat, MessageOriginHiddenUser, MessageOriginUser } from "node-telegram-bot-api";
+import { fromPath } from "node-telegram-bot-api/node";
 import { createWorkflowId, signalLegacyWorkflowExternalContext, signalLegacyWorkflowImageMessage, signalLegacyWorkflowMessage } from "../../temporal/legacy/interface";
 import { TelegramInstance } from "../telegram";
 import { Logger } from "../../singletons/logger";
@@ -39,7 +40,9 @@ export class TelegramLegacyInstance {
             if (mime_type.startsWith("image/")) {
                 try {
                     Logger.debug("legacy", `Sending photo to chatId ${chatId}: ${filePath}`);
-                    await bot.sendPhoto(Number(chatId), filePath, {
+                    await bot.api.sendPhoto({
+                        chat_id: Number(chatId),
+                        photo: await fromPath(filePath, { contentType: mime_type }),
                         caption: description ? description.slice(0, 900) : `Artifact: ${path.basename(filePath)}`
                     });
 
@@ -54,7 +57,9 @@ export class TelegramLegacyInstance {
 
             try {
                 Logger.debug("legacy", `Sending document to chatId ${chatId}: ${filePath}`);
-                await bot.sendDocument(Number(chatId), filePath, {
+                await bot.api.sendDocument({
+                    chat_id: Number(chatId),
+                    document: await fromPath(filePath, { contentType: mime_type }),
                     caption: description ? description.slice(0, 900) : `Artifact: ${path.basename(filePath)}`
                 });
             } catch (err: unknown) {
@@ -86,7 +91,7 @@ export class TelegramLegacyInstance {
         }
 
         const { author, workflowId } = await TelegramLegacyInstance.workflowLegacySignalArguments(msg);
-        const result = await TelegramLegacyInstance.downloadTelegramFile(workflowId, msg.document.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
+        const result = await TelegramInstance.downloadTelegramFile(workflowId, msg.document.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
         if (!result) {
             Logger.error(workflowId, `Failed to download document with file_id: ${msg.document.file_id}`);
             return;
@@ -133,7 +138,7 @@ export class TelegramLegacyInstance {
         const { author, workflowId } = await TelegramLegacyInstance.workflowLegacySignalArguments(msg);
         const largestPhoto = msg.photo.reduce((prev, current) => (prev.file_size && current.file_size && prev.file_size > current.file_size) ? prev : current);
 
-        const result = await TelegramLegacyInstance.downloadTelegramFile(workflowId, largestPhoto.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
+        const result = await TelegramInstance.downloadTelegramFile(workflowId, largestPhoto.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
         if (!result) {
             Logger.error(workflowId, `Failed to download photo with file_id: ${largestPhoto.file_id}`);
             return;
@@ -160,7 +165,7 @@ export class TelegramLegacyInstance {
 
         const { author, workflowId } = await TelegramLegacyInstance.workflowLegacySignalArguments(msg);
 
-        const result = await TelegramLegacyInstance.downloadTelegramFile(workflowId, msg.audio.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
+        const result = await TelegramInstance.downloadTelegramFile(workflowId, msg.audio.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
         if (!result) {
             Logger.error(workflowId, `Failed to download audio with file_id: ${msg.audio.file_id}`);
             return;
@@ -188,7 +193,7 @@ export class TelegramLegacyInstance {
 
         const { author, workflowId } = await TelegramLegacyInstance.workflowLegacySignalArguments(msg);
 
-        const result = await TelegramLegacyInstance.downloadTelegramFile(workflowId, msg.voice.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
+        const result = await TelegramInstance.downloadTelegramFile(workflowId, msg.voice.file_id, Config.LOCAL_STORAGE(String(msg.chat.id)));
         if (!result) {
             Logger.error(workflowId, `Failed to download voice message with file_id: ${msg.voice.file_id}`);
             return;
@@ -320,23 +325,6 @@ export class TelegramLegacyInstance {
             author: msg.from!.last_name ? `${msg.from!.first_name} ${msg.from!.last_name}` : `${msg.from!.first_name}`,
             workflowId,
         };
-    }
-
-    private static async downloadTelegramFile(workflowId: string, fileId: string, downloadPath: string): Promise<string | null> {
-        const bot = TelegramInstance.instance();
-        try {
-            const telegramFileInfo = await bot.getFile(fileId);
-            if (telegramFileInfo.file_path) {
-                Logger.debug(workflowId, `Downloading file from Telegram - ${telegramFileInfo.file_id}, ${telegramFileInfo.file_path}, ${telegramFileInfo.file_size}`);
-            }
-
-            const file = await bot.downloadFile(fileId, downloadPath);
-            return file;
-        } catch (err: unknown) {
-            const error = err as Error;
-            Logger.error(workflowId, `Error downloading file from Telegram: ${error.message}`, error);
-        }
-        return null;
     }
 
 }
